@@ -1,40 +1,134 @@
-name: release
+name: CI and release
 
 on:
   push:
-    tags:
-      - "v*"
-  workflow_dispatch:
+    branches:
+      - "**"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows:
+  checks:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: src-tauri
+    env:
+      CARGO_BUILD_WARNINGS: deny
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Check Rust targets
+        if: ${{ !cancelled() }}
+        run: cargo check --locked --all-targets
+      - name: Run Rust tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast
+      - name: Check Clippy warnings
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets --all-features --keep-going
+
+  release:
+    needs: checks
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    concurrency:
+      group: downly-release
+      cancel-in-progress: false
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check release tag and find previous release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the Cargo version.' }
+          $version = ($metadata.packages | Where-Object name -eq 'downly').version
+          if (-not $version) { throw 'Missing Downly Cargo version.' }
+          $tag = "v$version"
+          git ls-remote --exit-code --refs origin "refs/tags/$tag"
+          if ($LASTEXITCODE -eq 0) {
+            Write-Output "$tag already exists."
+            exit 0
+          }
+          if ($LASTEXITCODE -ne 2) { throw 'Could not check GitHub tags.' }
+          if ((Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version -ne $version) {
+            throw 'Cargo and Tauri versions must match before release.'
+          }
+
+          $tags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false) | .tag_name'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list published releases.' }
+          $range = ''
+          foreach ($previous in $tags) {
+            if ($previous -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { continue }
+            git merge-base --is-ancestor "refs/tags/$previous" HEAD
+            if ($LASTEXITCODE -eq 0) {
+              $range = "refs/tags/$previous..HEAD"
+              break
+            }
+            if ($LASTEXITCODE -ne 1) { throw "Could not check ancestry for $previous." }
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "range=$range" >> $env:GITHUB_OUTPUT
+      - name: Generate release notes
+        if: steps.version.outputs.tag != ''
+        id: notes
+        uses: orhun/git-cliff-action@v4
+        with:
+          args: --tag-pattern '^$' --tag ${{ steps.version.outputs.tag }} --strip all ${{ steps.version.outputs.range }}
       - uses: pnpm/action-setup@v4
+        if: steps.version.outputs.tag != ''
         with:
           version: 9
       - uses: actions/setup-node@v4
+        if: steps.version.outputs.tag != ''
         with:
           node-version: 22
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
       - name: Install frontend
-        run: pnpm install
+        if: steps.version.outputs.tag != ''
+        run: pnpm install --frozen-lockfile
       - name: Build
+        if: steps.version.outputs.tag != ''
+        id: bundle
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Downly ${{ github.ref_name }}
-          releaseBody: Windows user installer for Downly.
+          tagName: ${{ steps.version.outputs.tag }}
+          releaseName: Downly ${{ steps.version.outputs.tag }}
+          releaseBody: ${{ steps.notes.outputs.content }}
+          releaseCommitish: ${{ github.sha }}
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
           args: --bundles nsis
+      - name: Verify assets and publish release
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.bundle.outputs.releaseId }}
+          NOTES_PATH: ${{ steps.notes.outputs.changelog }}
+        run: |
+          $endpoint = "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          $release = gh api $endpoint | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not $release.draft) { throw 'Could not load the draft release.' }
+          $assets = $release.assets | Where-Object { $_.state -eq 'uploaded' -and $_.size -gt 0 }
+          $installer = $assets | Where-Object name -Like '*-setup.exe' | Select-Object -First 1
+          if (-not $installer -or "$($installer.name).sig" -notin $assets.name -or 'latest.json' -notin $assets.name) {
+            throw 'Draft release is missing the NSIS installer, signature, or updater manifest.'
+          }
+          gh api --method PATCH $endpoint -F draft=false -f "target_commitish=$env:GITHUB_SHA" -F "body=@$env:NOTES_PATH" --silent
