@@ -93,11 +93,19 @@ impl ProcRegistry {
     pub fn new() -> Self {
         Self {
             next: AtomicU64::new(1),
-            slots: Mutex::new(RegistryState { closing: false, slots: Vec::new() }),
+            slots: Mutex::new(RegistryState {
+                closing: false,
+                slots: Vec::new(),
+            }),
         }
     }
 
-    fn spawn_registered(&self, download: bool, exe: &Path, args: &[String]) -> Result<(u64, Spawned), String> {
+    fn spawn_registered(
+        &self,
+        download: bool,
+        exe: &Path,
+        args: &[String],
+    ) -> Result<(u64, Spawned), String> {
         let mut state = lock(&self.slots);
         if state.closing {
             return Err("application is shutting down".into());
@@ -117,7 +125,8 @@ impl ProcRegistry {
     }
 
     pub fn kill_downloads(&self) {
-        let kills = lock(&self.slots).slots
+        let kills = lock(&self.slots)
+            .slots
             .iter()
             .filter(|slot| slot.download)
             .map(|slot| Arc::clone(&slot.kill))
@@ -131,10 +140,11 @@ impl ProcRegistry {
         let kills = {
             let mut state = lock(&self.slots);
             state.closing = true;
-            state.slots
-            .iter()
-            .map(|slot| Arc::clone(&slot.kill))
-            .collect::<Vec<_>>()
+            state
+                .slots
+                .iter()
+                .map(|slot| Arc::clone(&slot.kill))
+                .collect::<Vec<_>>()
         };
         for kill in kills {
             kill.kill();
@@ -224,7 +234,11 @@ pub fn capture(
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    let code = if output_overflow { 1 } else { process_code.unwrap_or(1) };
+    let code = if output_overflow {
+        1
+    } else {
+        process_code.unwrap_or(1)
+    };
     if output_overflow {
         push_tail(
             &mut err_lines,

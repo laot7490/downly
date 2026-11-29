@@ -8,7 +8,12 @@ use tauri_plugin_opener::OpenerExt;
 #[tauri::command]
 pub async fn probe(app: AppHandle, url: String) -> Result<ProbeOutcome, String> {
     let downly = app.state::<Downly>();
-    let _permit = downly.metadata_slots.clone().acquire_owned().await.map_err(|_| "application is shutting down".to_string())?;
+    let _permit = downly
+        .metadata_slots
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "application is shutting down".to_string())?;
     tauri::async_runtime::spawn_blocking(move || runner::probe(&app, url))
         .await
         .map_err(|err| err.to_string())?
@@ -17,7 +22,12 @@ pub async fn probe(app: AppHandle, url: String) -> Result<ProbeOutcome, String> 
 #[tauri::command]
 pub async fn expand_playlist(app: AppHandle, url: String) -> Result<PlaylistSummary, String> {
     let downly = app.state::<Downly>();
-    let _permit = downly.metadata_slots.clone().acquire_owned().await.map_err(|_| "application is shutting down".to_string())?;
+    let _permit = downly
+        .metadata_slots
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| "application is shutting down".to_string())?;
     tauri::async_runtime::spawn_blocking(move || runner::expand_playlist(&app, url))
         .await
         .map_err(|err| err.to_string())?

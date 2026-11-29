@@ -1,12 +1,8 @@
 use crate::engine::args::{download_args, probe_playlist_args, probe_video_args};
-use crate::engine::bins::{
-    ToolPaths, ffmpeg_filename, resolve_tools, resolve_ytdlp,
-};
+use crate::engine::bins::{ToolPaths, ffmpeg_filename, resolve_tools, resolve_ytdlp};
 use crate::engine::classify::{RejectReason, UrlKind, classify_url, screen_url};
 use crate::engine::cleanup::{choose_output, delete_cancelled, snapshot_id};
-use crate::engine::deno::{
-    resolve_deno,
-};
+use crate::engine::deno::resolve_deno;
 use crate::engine::filename::file_contains_id;
 use crate::engine::format::{FormatKind, Preset, Selection};
 use crate::engine::media::{PlaylistSummary, ProbeOutcome, parse_probe, summary_from_outcome};
@@ -380,11 +376,12 @@ pub fn remove(app: &AppHandle, id: String) -> Result<(), String> {
         store::save(&downly.data_dir, &engine)?;
         crate::engine::thumbnail::remove_orphans(&downly.data_dir, &engine);
         if let Some(stage) = stage {
-            let still_referenced = engine.pending.iter().any(|item| {
-                item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
-            }) || engine.active.iter().any(|item| {
-                item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
-            });
+            let still_referenced =
+                engine.pending.iter().any(|item| {
+                    item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
+                }) || engine.active.iter().any(|item| {
+                    item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
+                });
             if !still_referenced {
                 let _ = std::fs::remove_dir_all(stage);
             }
@@ -445,7 +442,10 @@ pub fn set_cookies_browser(app: &AppHandle, browser: CookiesBrowser) -> Result<(
     Ok(())
 }
 
-pub fn set_download_speed_limit(app: &AppHandle, limit_bytes_per_second: Option<u64>) -> Result<(), String> {
+pub fn set_download_speed_limit(
+    app: &AppHandle,
+    limit_bytes_per_second: Option<u64>,
+) -> Result<(), String> {
     if limit_bytes_per_second == Some(0) {
         return Err("Download speed limit is out of range".into());
     }
@@ -618,15 +618,16 @@ pub fn remove_failed_session_item(app: &AppHandle, id: String) -> Result<(), Str
         crate::engine::thumbnail::remove_orphans(&downly.data_dir, &engine);
         crate::engine::staging::cleanup_engine_orphans(&downly.data_dir, &engine);
         if let Some(stage) = stage {
-            let still_referenced = engine
-                .pending
-                .iter()
-                .any(|item| item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage)
-                || engine
+            let still_referenced =
+                engine.pending.iter().any(|item| {
+                    item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
+                }) || engine
                     .session
                     .iter()
                     .chain(engine.history.iter())
-                    .any(|item| item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage);
+                    .any(|item| {
+                        item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
+                    });
             if !still_referenced {
                 let _ = std::fs::remove_dir_all(stage);
             }
@@ -779,7 +780,11 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
         let download_dir = PathBuf::from(engine.settings.download_dir.clone());
         let flag = Arc::new(AtomicBool::new(engine.cancel || engine.cancel_current));
         *lock(&downly.download_cancel) = Some(Arc::clone(&flag));
-        (download_dir, flag, engine.settings.download_speed_limit_bytes_per_second)
+        (
+            download_dir,
+            flag,
+            engine.settings.download_speed_limit_bytes_per_second,
+        )
     };
     let stage_dir = item_stage_dir(&downly.data_dir, &item.url, &item.selection);
     let _clear = ClearFlag {
@@ -832,7 +837,11 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
         cookies_file.as_deref(),
         file_contains_id(&download_dir, &item.video_id).then_some(item.id.as_str()),
         item.live_mode,
-        if item.live_mode.is_none() { speed_limit_bytes_per_second } else { None },
+        if item.live_mode.is_none() {
+            speed_limit_bytes_per_second
+        } else {
+            None
+        },
     ) {
         Ok(args) => args,
         Err(err) => return ItemOutcome::failed(err),
@@ -869,7 +878,8 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
             ItemOutcome::cancelled()
         }
         Ok(_) if finishing_live => {
-            let Some(output) = choose_output(final_path.as_deref(), &tracked, &stage_dir, &item.video_id)
+            let Some(output) =
+                choose_output(final_path.as_deref(), &tracked, &stage_dir, &item.video_id)
             else {
                 return ItemOutcome::failed("no live recording output was saved");
             };
@@ -881,13 +891,9 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
                     &item.id,
                     &flag,
                 ) {
-                    Ok(path) => publish_success(
-                        app,
-                        &stage_dir,
-                        &download_dir,
-                        &item.id,
-                        Path::new(&path),
-                    ),
+                    Ok(path) => {
+                        publish_success(app, &stage_dir, &download_dir, &item.id, Path::new(&path))
+                    }
                     Err(outcome) if outcome.cancelled => {
                         delete_cancelled(&stage_dir, &item.video_id, &before, &tracked);
                         let _ = std::fs::remove_dir_all(&stage_dir);
@@ -903,7 +909,9 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
                         Ok(path) => ItemOutcome::failed_with_path(
                             format!(
                                 "{}; MPEG-TS recording kept at {}",
-                                outcome.error.unwrap_or_else(|| "MP4 conversion failed".into()),
+                                outcome
+                                    .error
+                                    .unwrap_or_else(|| "MP4 conversion failed".into()),
                                 path
                             ),
                             path,
@@ -928,13 +936,9 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
                     &item.id,
                     &flag,
                 ) {
-                    Ok(path) => publish_success(
-                        app,
-                        &stage_dir,
-                        &download_dir,
-                        &item.id,
-                        Path::new(&path),
-                    ),
+                    Ok(path) => {
+                        publish_success(app, &stage_dir, &download_dir, &item.id, Path::new(&path))
+                    }
                     Err(outcome) if outcome.cancelled => {
                         delete_cancelled(&stage_dir, &item.video_id, &before, &tracked);
                         let _ = std::fs::remove_dir_all(&stage_dir);

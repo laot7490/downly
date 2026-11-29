@@ -134,9 +134,7 @@ pub fn format_args(selection: &Selection) -> Vec<String> {
             ..
         } => {
             let mut args = vec!["-f".into(), format_id.clone()];
-            if matches!(kind, FormatKind::Video | FormatKind::Mixed)
-                && !output_format.is_empty()
-            {
+            if matches!(kind, FormatKind::Video | FormatKind::Mixed) && !output_format.is_empty() {
                 args.push("--remux-video".into());
                 args.push(output_format.clone());
             }
@@ -156,7 +154,13 @@ pub fn clip_args(selection: &Selection) -> Result<Vec<String>, String> {
     if clip.end_seconds <= clip.start_seconds {
         return Err("invalid clip range".into());
     }
-    if matches!(selection, Selection::Format { kind: FormatKind::Storyboard, .. }) {
+    if matches!(
+        selection,
+        Selection::Format {
+            kind: FormatKind::Storyboard,
+            ..
+        }
+    ) {
         return Err("clipping is not supported for storyboard formats".into());
     }
     Ok(vec![
@@ -196,7 +200,12 @@ fn preset_args(preset: Preset, save_thumbnail: bool) -> Vec<String> {
     args
 }
 
-fn audio_args(format_id: &str, convert_to_mp3: bool, mp3_bitrate: Option<u32>, save_thumbnail: bool) -> Vec<String> {
+fn audio_args(
+    format_id: &str,
+    convert_to_mp3: bool,
+    mp3_bitrate: Option<u32>,
+    save_thumbnail: bool,
+) -> Vec<String> {
     let mut args = vec!["-f".into(), format_id.into()];
     if convert_to_mp3 {
         args.push("-x".into());
@@ -211,15 +220,24 @@ fn audio_args(format_id: &str, convert_to_mp3: bool, mp3_bitrate: Option<u32>, s
     args
 }
 
-fn pair_args(format_id: &str, vcodec: &str, acodec: &str, output_format: &str, save_thumbnail: bool) -> Vec<String> {
+fn pair_args(
+    format_id: &str,
+    vcodec: &str,
+    acodec: &str,
+    output_format: &str,
+    save_thumbnail: bool,
+) -> Vec<String> {
     let mut args = vec!["-f".into(), format!("{format_id}+bestaudio")];
     args.push("--merge-output-format".into());
-    args.push(match output_format.to_ascii_lowercase().as_str() {
-        "mp4" => "mp4",
-        "webm" => "webm",
-        "mkv" => "mkv",
-        _ => merge_container(vcodec, acodec),
-    }.into());
+    args.push(
+        match output_format.to_ascii_lowercase().as_str() {
+            "mp4" => "mp4",
+            "webm" => "webm",
+            "mkv" => "mkv",
+            _ => merge_container(vcodec, acodec),
+        }
+        .into(),
+    );
     push_thumbnail(&mut args, save_thumbnail);
     args
 }
@@ -276,11 +294,14 @@ mod tests {
             label: String::new(),
             output_format: if mp3_bitrate.is_some() {
                 "mp3"
-            } else { match kind {
-                FormatKind::Video => "mp4",
-                FormatKind::Audio => "m4a",
-                _ => "",
-            }}.into(),
+            } else {
+                match kind {
+                    FormatKind::Video => "mp4",
+                    FormatKind::Audio => "m4a",
+                    _ => "",
+                }
+            }
+            .into(),
             clip: None,
         }
     }

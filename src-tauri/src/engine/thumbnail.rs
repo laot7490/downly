@@ -41,17 +41,28 @@ pub fn download_thumbnail(data_dir: &Path, id: &str, url: Option<&str>) -> Optio
 
 fn fetch_thumbnail_bytes(raw_url: &str) -> Option<Vec<u8>> {
     let mut url = Url::parse(raw_url).ok()?;
-    if url.scheme() != "https" { return None; }
+    if url.scheme() != "https" {
+        return None;
+    }
     for _ in 0..=5 {
-        if url.scheme() != "https" { return None; }
+        if url.scheme() != "https" {
+            return None;
+        }
         static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-        let client = CLIENT.get_or_init(|| reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build().expect("thumbnail HTTP client configuration is valid"));
+        let client = CLIENT.get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("thumbnail HTTP client configuration is valid")
+        });
         let mut response = client.get(url.clone()).send().ok()?;
         if response.status().is_redirection() {
-            let location = response.headers().get(reqwest::header::LOCATION)?.to_str().ok()?;
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)?
+                .to_str()
+                .ok()?;
             url = url.join(location).ok()?;
             continue;
         }

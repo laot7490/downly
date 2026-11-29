@@ -99,7 +99,9 @@ pub fn prepare_dir(path: &str) -> Result<PathBuf, String> {
     }
     fs::create_dir_all(&buf).map_err(|err| err.to_string())?;
     let canonical = fs::canonicalize(&buf).unwrap_or(buf);
-    Ok(PathBuf::from(normalize_windows_path(&canonical.to_string_lossy())))
+    Ok(PathBuf::from(normalize_windows_path(
+        &canonical.to_string_lossy(),
+    )))
 }
 
 fn normalize_windows_path(path: &str) -> String {
@@ -170,10 +172,20 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
 #[cfg(windows)]
 pub(crate) fn replace_file(source: &Path, target: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
 
-    let source = source.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
-    let target = target.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+    let source = source
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
+    let target = target
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect::<Vec<_>>();
     let flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
     let ok = unsafe { MoveFileExW(source.as_ptr(), target.as_ptr(), flags) };
     if ok == 0 {
@@ -272,14 +284,19 @@ mod tests {
         assert!(!loaded.running);
         assert_eq!(loaded.pending.len(), 1);
         assert_eq!(loaded.pending[0].video_id, "bbb");
-        assert!(loaded.session.is_empty());
-        assert_eq!(loaded.history.len(), 1);
-        assert_eq!(loaded.history[0].error.as_deref(), Some("nope"));
+        assert_eq!(loaded.session.len(), 1);
+        assert_eq!(loaded.session[0].status, HistoryStatus::Failed);
+        assert_eq!(loaded.session[0].error.as_deref(), Some("nope"));
+        assert!(loaded.history.is_empty());
         let again = load(&data, &downloads);
-        assert_eq!(again.history.len(), 1);
-        assert!(again.session.is_empty());
+        assert_eq!(again.session.len(), 1);
+        assert_eq!(again.session[0].id, loaded.session[0].id);
+        assert!(again.history.is_empty());
         assert_eq!(loaded.settings.download_dir, engine.settings.download_dir);
-        assert_eq!(loaded.settings.cookies_browser, engine.settings.cookies_browser);
+        assert_eq!(
+            loaded.settings.cookies_browser,
+            engine.settings.cookies_browser
+        );
         let fresh = load(&root.join("missing"), &downloads);
         assert!(
             fresh

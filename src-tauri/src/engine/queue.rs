@@ -839,14 +839,13 @@ fn fill_metadata(
         *current_title = title.to_string();
         changed = true;
     }
-    if current_thumbnail.is_none() {
-        if let Some(thumbnail) = thumbnail
+    if current_thumbnail.is_none()
+        && let Some(thumbnail) = thumbnail
             .as_ref()
             .filter(|thumbnail| !thumbnail.trim().is_empty())
-        {
-            *current_thumbnail = Some(thumbnail.clone());
-            changed = true;
-        }
+    {
+        *current_thumbnail = Some(thumbnail.clone());
+        changed = true;
     }
     changed
 }

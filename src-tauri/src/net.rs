@@ -80,6 +80,28 @@ pub async fn get_text(url: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|err| err.to_string())
 }
 
+pub async fn redirect_location(url: &str) -> Result<String, String> {
+    let response = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|err| err.to_string())?
+        .head(url)
+        .send()
+        .await
+        .map_err(|err| err.to_string())?;
+    if !response.status().is_redirection() {
+        return Err(format!("release lookup failed: {}", response.status()));
+    }
+    response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|location| location.to_str().ok())
+        .map(str::to_string)
+        .ok_or_else(|| "release redirect has no location".into())
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)

@@ -42,6 +42,10 @@ pub fn probe_playlist_args(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Mirrors the independent inputs to the yt-dlp command"
+)]
 pub fn download_args(
     selection: &Selection,
     output_dir: &Path,
@@ -74,7 +78,12 @@ pub fn download_args(
         "--newline".into(),
         "--progress".into(),
         "--concurrent-fragments".into(),
-        if speed_limit_bytes_per_second.is_some() { "1" } else { "4" }.into(),
+        if speed_limit_bytes_per_second.is_some() {
+            "1"
+        } else {
+            "4"
+        }
+        .into(),
         "--windows-filenames".into(),
         "--no-mtime".into(),
         "--no-playlist".into(),
@@ -176,7 +185,10 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "--windows-filenames"));
         assert!(args.iter().any(|arg| arg == "--no-mtime"));
         assert!(args.iter().any(|arg| arg == "--no-playlist"));
-        assert!(args.windows(2).any(|pair| pair == ["--concurrent-fragments", "4"]));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--concurrent-fragments", "4"])
+        );
         assert!(!args.iter().any(|arg| arg == "--limit-rate"));
         assert!(args.iter().any(|arg| arg == "--write-thumbnail"));
         assert!(args.windows(2).any(|pair| {
@@ -207,7 +219,10 @@ mod tests {
             args.windows(2)
                 .any(|pair| { pair[0] == "--remote-components" && pair[1] == "ejs:github" })
         );
-        assert!(args.windows(2).any(|pair| pair == ["--cookies-from-browser", "firefox"]));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--cookies-from-browser", "firefox"])
+        );
         assert_eq!(
             args.last().map(String::as_str),
             Some("https://www.youtube.com/watch?v=abc")
@@ -252,8 +267,16 @@ mod tests {
             Some(1_250_000),
         )
         .unwrap();
-        assert!(limited_args.windows(2).any(|pair| pair == ["--limit-rate", "1250000"]));
-        assert!(limited_args.windows(2).any(|pair| pair == ["--concurrent-fragments", "1"]));
+        assert!(
+            limited_args
+                .windows(2)
+                .any(|pair| pair == ["--limit-rate", "1250000"])
+        );
+        assert!(
+            limited_args
+                .windows(2)
+                .any(|pair| pair == ["--concurrent-fragments", "1"])
+        );
 
         let clip_selection = Selection::Preset {
             preset: Preset::Video1080,
@@ -288,7 +311,11 @@ mod tests {
     #[test]
     fn probe_args_match_the_lookup_kind() {
         let video = super::probe_video_args("https://youtu.be/abc", None, None, None);
-        assert!(video.windows(3).any(|args| args == ["-J", "--skip-download", "--no-playlist"]));
+        assert!(
+            video
+                .windows(3)
+                .any(|args| args == ["-J", "--skip-download", "--no-playlist"])
+        );
         assert!(!video.iter().any(|arg| arg == "--flat-playlist"));
         assert!(!video.iter().any(|arg| arg == "--js-runtimes"));
         assert!(!video.iter().any(|arg| arg == "--remote-components"));
@@ -310,6 +337,10 @@ mod tests {
                 .windows(2)
                 .any(|pair| { pair[0] == "--remote-components" && pair[1] == "ejs:github" })
         );
-        assert!(playlist.windows(2).any(|pair| pair == ["--cookies-from-browser", "firefox"]));
+        assert!(
+            playlist
+                .windows(2)
+                .any(|pair| pair == ["--cookies-from-browser", "firefox"])
+        );
     }
 }

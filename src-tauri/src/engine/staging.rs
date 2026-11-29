@@ -93,7 +93,9 @@ pub fn publish(
                     return false;
                 }
                 let extension = source.extension().map(|value| value.to_string_lossy());
-                download_dir.join(output_name(&stem, &candidate, extension.as_deref())).exists()
+                download_dir
+                    .join(output_name(&stem, &candidate, extension.as_deref()))
+                    .exists()
             });
             if !collision {
                 selected = Some(candidate);
@@ -126,7 +128,8 @@ pub fn publish(
             let mut found = None;
             for index in 1..=10_000 {
                 let suffix = copy_suffix(short_id, index);
-                let candidate = download_dir.join(output_name(&stem, &suffix, extension.as_deref()));
+                let candidate =
+                    download_dir.join(output_name(&stem, &suffix, extension.as_deref()));
                 if !candidate.exists() {
                     found = Some(candidate);
                     break;
@@ -230,7 +233,9 @@ fn copy_with_progress(
         if count == 0 {
             break;
         }
-        output.write_all(&buffer[..count]).map_err(|err| err.to_string())?;
+        output
+            .write_all(&buffer[..count])
+            .map_err(|err| err.to_string())?;
         *completed_bytes = completed_bytes.saturating_add(count as u64);
         if total_bytes > 0 && last_emit.elapsed() >= Duration::from_millis(250) {
             if let Some(app) = app {
@@ -245,16 +250,16 @@ fn copy_with_progress(
             last_emit = Instant::now();
         }
     }
-    if total_bytes > 0 {
-        if let Some(app) = app {
-            let _ = app.emit(
-                "downly-transfer-progress",
-                TransferProgress {
-                    id: item_id.to_string(),
-                    percent: (*completed_bytes as f64 / total_bytes as f64 * 100.0).min(100.0),
-                },
-            );
-        }
+    if total_bytes > 0
+        && let Some(app) = app
+    {
+        let _ = app.emit(
+            "downly-transfer-progress",
+            TransferProgress {
+                id: item_id.to_string(),
+                percent: (*completed_bytes as f64 / total_bytes as f64 * 100.0).min(100.0),
+            },
+        );
     }
     output.sync_all().map_err(|err| err.to_string())
 }
@@ -326,7 +331,10 @@ mod tests {
         let path = publish(None, &stage, &downloads, "12345678-item", &media).unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"media");
-        assert_eq!(fs::read(downloads.join("Song [video].webp")).unwrap(), b"thumbnail");
+        assert_eq!(
+            fs::read(downloads.join("Song [video].webp")).unwrap(),
+            b"thumbnail"
+        );
         assert!(!stage.exists());
         let _ = fs::remove_dir_all(root);
     }
@@ -346,10 +354,19 @@ mod tests {
 
         let path = publish(None, &stage, &downloads, "12345678-item", &media).unwrap();
 
-        assert_eq!(fs::read(downloads.join("Song [video].mp4")).unwrap(), b"old media");
-        assert_eq!(fs::read(downloads.join("Song [video].webp")).unwrap(), b"old thumbnail");
+        assert_eq!(
+            fs::read(downloads.join("Song [video].mp4")).unwrap(),
+            b"old media"
+        );
+        assert_eq!(
+            fs::read(downloads.join("Song [video].webp")).unwrap(),
+            b"old thumbnail"
+        );
         assert_eq!(fs::read(&path).unwrap(), b"new media");
-        assert_eq!(fs::read(downloads.join("Song [video] (copy 12345678).webp")).unwrap(), b"new thumbnail");
+        assert_eq!(
+            fs::read(downloads.join("Song [video] (copy 12345678).webp")).unwrap(),
+            b"new thumbnail"
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

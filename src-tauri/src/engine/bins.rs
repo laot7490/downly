@@ -16,7 +16,9 @@ pub fn resolve_ytdlp(data_dir: &Path) -> Result<PathBuf, String> {
 
 pub fn resolve_ffmpeg(data_dir: &Path) -> Result<PathBuf, String> {
     let path = data_dir.join("bin").join(ffmpeg_filename());
-    path.is_file().then_some(path).ok_or_else(|| "ffmpeg not found".into())
+    path.is_file()
+        .then_some(path)
+        .ok_or_else(|| "ffmpeg not found".into())
 }
 
 pub fn resolve_tools(data_dir: &Path) -> Result<ToolPaths, String> {
@@ -83,22 +85,13 @@ mod tests {
     #[test]
     fn missing_binaries_are_plain_errors() {
         let data = scratch("empty");
-        assert_eq!(
-            resolve_ytdlp(&data).unwrap_err(),
-            "yt-dlp not found"
-        );
-        assert_eq!(
-            resolve_tools(&data).unwrap_err(),
-            "yt-dlp not found"
-        );
+        assert_eq!(resolve_ytdlp(&data).unwrap_err(), "yt-dlp not found");
+        assert_eq!(resolve_tools(&data).unwrap_err(), "yt-dlp not found");
         assert_eq!(resolve_ffmpeg(&data).unwrap_err(), "ffmpeg not found");
         fs::create_dir_all(data.join("bin")).unwrap();
         let ffmpeg = data.join("bin").join(super::ffmpeg_filename());
         fs::write(&ffmpeg, b"ff").unwrap();
-        assert_eq!(
-            resolve_ffmpeg(&data).unwrap(),
-            ffmpeg
-        );
+        assert_eq!(resolve_ffmpeg(&data).unwrap(), ffmpeg);
         let _ = fs::remove_dir_all(data);
     }
 }

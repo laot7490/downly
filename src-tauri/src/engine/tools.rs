@@ -2,9 +2,8 @@ use crate::engine::{bins::deno_filename, version::version_is_newer};
 use crate::net;
 use crate::state::Downly;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::ffi::OsStr;
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,9 +11,9 @@ use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager};
 use zip::ZipArchive;
 
-const YTDLP_REPO: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
-const DENO_REPO: &str = "https://api.github.com/repos/denoland/deno/releases/latest";
-const FFMPEG_REPO: &str = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest";
+const YTDLP_REPO: &str = "https://github.com/yt-dlp/yt-dlp/releases";
+const DENO_REPO: &str = "https://github.com/denoland/deno/releases";
+const FFMPEG_BUILDS: &str = "https://www.gyan.dev/ffmpeg/builds";
 const MAX_EXE_BYTES: u64 = 300 * 1024 * 1024;
 const MAX_FFMPEG_ARCHIVE_BYTES: u64 = 400 * 1024 * 1024;
 #[cfg(windows)]
@@ -42,18 +41,14 @@ pub enum ToolsAction {
 pub struct ToolVersion {
     pub id: String,
     pub version: Option<String>,
+    pub update_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolsStatus {
     pub tools: Vec<ToolVersion>,
     pub update_available: bool,
-}
-
-#[derive(Debug, Clone)]
-struct ToolUpdate {
-    id: ToolId,
-    newer: bool,
+    pub check_incomplete: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,46 +162,75 @@ async fn ensure(app: &AppHandle) -> Result<ToolsStatus, String> {
             return Err(format!("{}: {error}", id.key()));
         }
     }
-    status(&bin, false)
+    status(&bin)
 }
 
 async fn check(app: &AppHandle) -> Result<ToolsStatus, String> {
     let downly = app.state::<Downly>();
     let _guard = downly.tools_lock.lock().await;
     let bin = downly.data_dir.join("bin");
-    let updates = check_updates(&bin).await?;
-    status(&bin, updates.iter().any(|update| update.newer))
+    let (status, _) = check_updates(&bin).await?;
+    Ok(status)
 }
 
-async fn check_updates(bin: &Path) -> Result<Vec<ToolUpdate>, String> {
-    let mut updates = Vec::with_capacity(3);
-    for id in [ToolId::Ytdlp, ToolId::Ffmpeg, ToolId::Deno] {
-        let current =
-            current_version(&bin, id).ok_or_else(|| format!("{} not installed", id.key()))?;
-        let latest = release_info(id).await?;
-        let installed = read_installed_release(&bin, id);
-        let newer = if id == ToolId::Ffmpeg {
-            let sums = net::get_text(&latest.checksum_url).await?;
-            let checksum = checksum_for(&sums, &latest.asset_name)?;
-            installed
-                .as_ref()
-                .map(|installed| installed.sha256 != checksum)
-                .unwrap_or(true)
-        } else {
-            version_is_newer(&latest.version, &current)
+fn ffmpeg_version_number(version: &str) -> Option<&str> {
+    let number = version
+        .trim_start_matches(['n', 'v'])
+        .split(['-', '+'])
+        .next()?;
+    let mut parts = number.split('.');
+    ((2..=3).contains(&parts.clone().count())
+        && parts.all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && part.parse::<u64>().is_ok()
+        }))
+    .then_some(number)
+}
+
+fn tool_update_version<'a>(id: ToolId, current: &str, latest: &'a str) -> Option<&'a str> {
+    let current = if id == ToolId::Ffmpeg {
+        ffmpeg_version_number(current)?
+    } else {
+        current
+    };
+    version_is_newer(latest, current).then_some(latest)
+}
+
+async fn check_updates(bin: &Path) -> Result<(ToolsStatus, Vec<ReleaseInfo>), String> {
+    let mut status = status(bin)?;
+    let mut updates = Vec::new();
+    let mut lookup_error = None;
+    for (id, tool) in ToolId::ALL.into_iter().zip(&mut status.tools) {
+        if id == ToolId::Ffprobe {
+            continue;
+        }
+        let latest = match release_info(id).await {
+            Ok(latest) => latest,
+            Err(error) => {
+                lookup_error = Some(format!("{}: {error}", id.key()));
+                continue;
+            }
         };
-        updates.push(ToolUpdate { id, newer });
+        if let Some(version) = tool
+            .version
+            .as_deref()
+            .and_then(|current| tool_update_version(id, current, &latest.version))
+        {
+            tool.update_version = Some(version.to_string());
+            updates.push(latest);
+        }
     }
-    if current_version(&bin, ToolId::Ffprobe).is_some() {
-        updates.push(ToolUpdate {
-            id: ToolId::Ffprobe,
-            newer: updates
-                .iter()
-                .find(|update| update.id == ToolId::Ffmpeg)
-                .is_some_and(|update| update.newer),
-        });
+    status.check_incomplete = lookup_error.is_some();
+    status.update_available = has_tool_updates(!updates.is_empty(), lookup_error)?;
+    Ok((status, updates))
+}
+
+fn has_tool_updates(found: bool, lookup_error: Option<String>) -> Result<bool, String> {
+    if !found {
+        return lookup_error.map_or(Ok(false), Err);
     }
-    Ok(updates)
+    Ok(true)
 }
 
 async fn update_all(app: &AppHandle) -> Result<ToolsStatus, String> {
@@ -216,30 +240,27 @@ async fn update_all(app: &AppHandle) -> Result<ToolsStatus, String> {
         return Err("finish downloads before updating tools".into());
     }
     let bin = downly.data_dir.join("bin");
-    let updates = check_updates(&bin).await?;
+    let (checked, updates) = check_updates(&bin).await?;
     let temp_dir = bin.join(".install");
     fs::create_dir_all(&temp_dir).map_err(|err| err.to_string())?;
     let _cleanup = InstallCleanup(temp_dir.clone());
     let mut staged_files = Vec::new();
-    for id in [ToolId::Ytdlp, ToolId::Ffmpeg, ToolId::Deno] {
-        let Some(update) = updates.iter().find(|update| update.id == id) else {
-            continue;
-        };
-        if update.newer {
-            let release = release_info(id).await?;
-            staged_files.extend(prepare_release(app, &bin, &temp_dir, &release).await?);
-        }
+    for release in updates {
+        staged_files.extend(prepare_release(app, &bin, &temp_dir, &release).await?);
     }
     replace_many(staged_files)?;
-    status(&bin, false)
+    let mut installed = status(&bin)?;
+    installed.check_incomplete = checked.check_incomplete;
+    Ok(installed)
 }
 
-fn status(bin: &Path, update_available: bool) -> Result<ToolsStatus, String> {
+fn status(bin: &Path) -> Result<ToolsStatus, String> {
     let tools = ToolId::ALL
         .into_iter()
         .map(|id| ToolVersion {
             id: id.key().into(),
             version: current_version(bin, id),
+            update_version: None,
         })
         .collect::<Vec<_>>();
     if tools.iter().any(|tool| tool.version.is_none()) {
@@ -247,7 +268,8 @@ fn status(bin: &Path, update_available: bool) -> Result<ToolsStatus, String> {
     }
     Ok(ToolsStatus {
         tools,
-        update_available,
+        update_available: false,
+        check_incomplete: false,
     })
 }
 
@@ -289,10 +311,10 @@ fn emit(app: &AppHandle, id: ToolId, phase: &str, received: u64, total: Option<u
 async fn release_info(id: ToolId) -> Result<ReleaseInfo, String> {
     let (url, name, version, tag, checksum_url, max_bytes, archive) = match id {
         ToolId::Ytdlp => {
-            let release = get_release(YTDLP_REPO).await?;
-            let tag = string_field(&release, "tag_name")?;
-            let url = asset_url(&release, "yt-dlp.exe")?;
-            let sums = asset_url(&release, "SHA2-256SUMS")?;
+            let tag = github_release_tag(YTDLP_REPO).await?;
+            let base = format!("{YTDLP_REPO}/download/{tag}");
+            let url = format!("{base}/yt-dlp.exe");
+            let sums = format!("{base}/SHA2-256SUMS");
             (
                 url,
                 "yt-dlp.exe".to_string(),
@@ -304,34 +326,30 @@ async fn release_info(id: ToolId) -> Result<ReleaseInfo, String> {
             )
         }
         ToolId::Deno => {
-            let release = get_release(DENO_REPO).await?;
-            let tag = string_field(&release, "tag_name")?;
+            let tag = github_release_tag(DENO_REPO).await?;
+            let base = format!("{DENO_REPO}/download/{tag}");
             let name = "deno-x86_64-pc-windows-msvc.zip";
             (
-                asset_url(&release, name)?,
+                format!("{base}/{name}"),
                 name.into(),
                 tag.trim_start_matches('v').into(),
                 tag.clone(),
-                asset_url(&release, &format!("{name}.sha256sum"))?,
+                format!("{base}/{name}.sha256sum"),
                 100 * 1024 * 1024,
                 true,
             )
         }
         ToolId::Ffmpeg | ToolId::Ffprobe => {
-            let release = get_release(FFMPEG_REPO).await?;
-            let tag = string_field(&release, "tag_name")?;
-            let name = ffmpeg_asset_name(&release)?;
-            let version = name
-                .strip_prefix("ffmpeg-n")
-                .and_then(|rest| rest.split("-latest").next())
-                .ok_or_else(|| "FFmpeg release asset has an unknown name".to_string())?
-                .to_string();
+            let version = net::get_text(&format!("{FFMPEG_BUILDS}/release-version")).await?;
+            let tag = version.trim();
+            let (name, url) = ffmpeg_release_asset(tag)?;
+            let checksum_url = format!("{url}.sha256");
             (
-                asset_url(&release, &name)?,
+                url,
                 name,
-                version,
-                tag,
-                asset_url(&release, "checksums.sha256")?,
+                tag.into(),
+                tag.into(),
+                checksum_url,
                 MAX_FFMPEG_ARCHIVE_BYTES,
                 true,
             )
@@ -349,73 +367,31 @@ async fn release_info(id: ToolId) -> Result<ReleaseInfo, String> {
     })
 }
 
-async fn get_release(url: &str) -> Result<Value, String> {
-    let text = net::get_text(url).await?;
-    serde_json::from_str(&text).map_err(|err| err.to_string())
+async fn github_release_tag(releases: &str) -> Result<String, String> {
+    let location = net::redirect_location(&format!("{releases}/latest")).await?;
+    parse_github_release_tag(releases, &location).map(str::to_string)
 }
 
-fn string_field(value: &Value, name: &str) -> Result<String, String> {
-    value
-        .get(name)
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| format!("release field {name} is missing"))
-}
-
-fn asset_url(release: &Value, name: &str) -> Result<String, String> {
-    release
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|assets| {
-            assets
-                .iter()
-                .find(|asset| asset.get("name").and_then(Value::as_str) == Some(name))
+fn parse_github_release_tag<'a>(releases: &str, location: &'a str) -> Result<&'a str, String> {
+    location
+        .strip_prefix(&format!("{releases}/tag/"))
+        .filter(|tag| {
+            tag.trim_start_matches('v')
+                .starts_with(|ch: char| ch.is_ascii_digit())
+                && tag
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
         })
-        .and_then(|asset| asset.get("browser_download_url"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| format!("release asset {name} is missing"))
+        .ok_or_else(|| "invalid GitHub release redirect".into())
 }
 
-fn ffmpeg_asset_name(release: &Value) -> Result<String, String> {
-    let assets = release
-        .get("assets")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "FFmpeg release assets are missing".to_string())?;
-    let mut versions = assets
-        .iter()
-        .filter_map(|asset| asset.get("name").and_then(Value::as_str))
-        .filter_map(|name| {
-            let version = name.strip_prefix("ffmpeg-n")?.split("-latest").next()?;
-            let suffix = format!("-latest-win64-gpl-{version}.zip");
-            if !name.ends_with(&suffix) || version.split('.').count() != 2 {
-                return None;
-            }
-            Some((version.to_string(), name.to_string()))
-        })
-        .collect::<Vec<_>>();
-    versions.sort_by(|left, right| compare_dotted(&left.0, &right.0));
-    versions
-        .pop()
-        .map(|(_, name)| name)
-        .ok_or_else(|| "stable Windows FFmpeg asset is missing".into())
-}
-
-fn compare_dotted(left: &str, right: &str) -> std::cmp::Ordering {
-    let left = left.split('.').filter_map(|part| part.parse::<u64>().ok());
-    let right = right.split('.').filter_map(|part| part.parse::<u64>().ok());
-    let mut left = left;
-    let mut right = right;
-    loop {
-        match (left.next(), right.next()) {
-            (Some(a), Some(b)) if a == b => continue,
-            (Some(a), Some(b)) => return a.cmp(&b),
-            (None, Some(_)) => return std::cmp::Ordering::Less,
-            (Some(_), None) => return std::cmp::Ordering::Greater,
-            (None, None) => return std::cmp::Ordering::Equal,
-        }
+fn ffmpeg_release_asset(tag: &str) -> Result<(String, String), String> {
+    if ffmpeg_version_number(tag) != Some(tag) {
+        return Err("FFmpeg release tag is not a numeric version".into());
     }
+    let name = format!("ffmpeg-{tag}-essentials_build.zip");
+    let url = format!("{FFMPEG_BUILDS}/packages/{name}");
+    Ok((name, url))
 }
 
 async fn install_release(app: &AppHandle, bin: &Path, release: &ReleaseInfo) -> Result<(), String> {
@@ -434,6 +410,7 @@ async fn prepare_release(
 ) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     let archive_path = temp_dir.join(format!("{}.download", release.id.key()));
     let checksum = net::get_text(&release.checksum_url).await?;
+    let expected = checksum_for(&checksum, &release.asset_name)?;
     emit(app, release.id, "downloading", 0, None);
     net::download_to_file(
         &release.asset_url,
@@ -445,16 +422,15 @@ async fn prepare_release(
     )
     .await?;
     emit(app, release.id, "verifying", 0, None);
-    let expected = checksum_for(&checksum, &release.asset_name)?;
     if let Err(error) = verify_file_sha256(&archive_path, &expected) {
         let _ = fs::remove_file(&archive_path);
         return Err(error);
     }
     emit(app, release.id, "installing", 0, None);
     let mut staged_files = if release.archive {
-        stage_archive(&archive_path, &temp_dir, bin, release.id)?
+        stage_archive(&archive_path, temp_dir, bin, release.id)?
     } else {
-        stage_executable(&archive_path, &temp_dir, bin, release.id)?
+        stage_executable(&archive_path, temp_dir, bin, release.id)?
     };
     let release_path = temp_dir.join(format!("{}.release.json", release.id.key()));
     write_release_metadata(&release_path, &release.tag, &expected)?;
@@ -653,10 +629,6 @@ fn installed_path(bin: &Path, id: ToolId) -> PathBuf {
     bin.join(format!("{}.release.json", id.key()))
 }
 
-fn read_installed_release(bin: &Path, id: ToolId) -> Option<InstalledRelease> {
-    serde_json::from_slice(&fs::read(installed_path(bin, id)).ok()?).ok()
-}
-
 fn write_release_metadata(path: &Path, tag: &str, sha256: &str) -> Result<(), String> {
     let bytes = serde_json::to_vec(&InstalledRelease {
         tag: tag.into(),
@@ -672,13 +644,25 @@ fn write_release_metadata(path: &Path, tag: &str, sha256: &str) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::{
-        ToolId, checksum_for, compare_dotted, extract_archive, ffmpeg_asset_name,
+        ToolId, checksum_for, extract_archive, ffmpeg_release_asset, tool_update_version,
         verify_file_sha256,
     };
-    use serde_json::json;
     use std::fs::{self, File};
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn keeps_available_updates_when_a_release_lookup_fails() {
+        assert_eq!(
+            super::has_tool_updates(true, Some("offline".into())),
+            Ok(true)
+        );
+        assert_eq!(
+            super::has_tool_updates(false, Some("offline".into())),
+            Err("offline".into())
+        );
+        assert_eq!(super::has_tool_updates(false, None), Ok(false));
+    }
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
 
@@ -696,17 +680,31 @@ mod tests {
     }
 
     #[test]
-    fn picks_latest_stable_ffmpeg_asset_and_ignores_master_and_shared() {
-        let release = json!({"assets":[
-            {"name":"ffmpeg-master-latest-win64-gpl.zip"},
-            {"name":"ffmpeg-n8.1-latest-win64-gpl-8.1.zip"},
-            {"name":"ffmpeg-n9.0-latest-win64-gpl-9.0-shared.zip"},
-            {"name":"ffmpeg-n9.0-latest-win64-gpl-9.0.zip"}
-        ]});
+    fn accepts_only_the_expected_repository_release_redirect() {
+        let repo = super::DENO_REPO;
         assert_eq!(
-            ffmpeg_asset_name(&release).unwrap(),
-            "ffmpeg-n9.0-latest-win64-gpl-9.0.zip"
+            super::parse_github_release_tag(repo, &format!("{repo}/tag/v2.9.8")).unwrap(),
+            "v2.9.8"
         );
+        assert!(super::parse_github_release_tag(repo, "https://example.com/tag/v2.9.8").is_err());
+        assert!(
+            super::parse_github_release_tag(repo, &format!("{repo}/tag/v2.9.8/other")).is_err()
+        );
+    }
+
+    #[test]
+    fn selects_a_versioned_ffmpeg_zip_and_reads_its_checksum() {
+        let (name, url) = ffmpeg_release_asset("9.1.2").unwrap();
+        assert_eq!(name, "ffmpeg-9.1.2-essentials_build.zip");
+        assert_eq!(
+            url,
+            format!("https://www.gyan.dev/ffmpeg/builds/packages/{name}")
+        );
+        let hash = "a".repeat(64);
+        assert_eq!(checksum_for(&format!("{hash}\r\n"), &name).unwrap(), hash);
+        assert!(checksum_for("NOT FOUND", &name).is_err());
+        assert!(ffmpeg_release_asset("2026-11-26-git-abcdef").is_err());
+        assert!(ffmpeg_release_asset("../9.1").is_err());
     }
 
     #[test]
@@ -731,19 +729,25 @@ mod tests {
         let root = scratch();
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
-        assert!(super::status(&bin, false).is_err());
+        assert!(super::status(&bin).is_err());
 
         for id in ToolId::ALL {
             fs::write(bin.join(id.filename()), b"not a Windows executable").unwrap();
         }
-        assert!(super::status(&bin, false).is_err());
+        assert!(super::status(&bin).is_err());
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
-    fn orders_ffmpeg_release_branches_numerically() {
-        assert!(compare_dotted("9.0", "8.1").is_gt());
-        assert!(compare_dotted("9.0", "10.0").is_lt());
+    fn offers_ffmpeg_updates_only_for_higher_numeric_versions() {
+        fn offer<'a>(current: &str, latest: &'a str) -> Option<&'a str> {
+            tool_update_version(ToolId::Ffmpeg, current, latest)
+        }
+        assert_eq!(offer("n8.1.2-20260627", "8.1.2"), None);
+        assert_eq!(offer("9.1-full_build-www.gyan.dev", "9.1"), None);
+        assert_eq!(offer("n8.1.2-20260627", "8.1.3"), Some("8.1.3"));
+        assert_eq!(offer("n9.2-20260627", "9.1"), None);
+        assert_eq!(offer("N-127252-ga25ba44c0c-20261008", "9.1"), None);
         assert_eq!(ToolId::Ffprobe.executable(), ToolId::Ffmpeg);
     }
 
