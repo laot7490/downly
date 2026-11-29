@@ -1,7 +1,7 @@
+import { ToolVersions } from "@/components/downly/tool-versions";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
+import type { Update } from "@tauri-apps/plugin-updater";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CircleHelpIcon, FileIcon, GlobeIcon, PaletteIcon, CookieIcon, DownloadIcon, GaugeIcon, MonitorIcon, SunIcon, MoonIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
@@ -16,7 +16,6 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { toast } from "@/components/ui/toast";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { chooseLanguage, type Language } from "@/i18n";
 import { useTheme, type ThemeChoice } from "@/theme";
@@ -32,19 +31,17 @@ const themeIcons = { system: MonitorIcon, light: SunIcon, dark: MoonIcon, CheckI
 type Props = {
 	snapshot: Snapshot;
 	tools: ToolsController;
+	appUpdate: { offer: Update | null; checking: boolean; failed: boolean };
+	onUpdate: (kind: "app" | "tools") => Promise<void>;
+	focusTarget: "cookies-browser-control" | "third-party-tools-heading" | null;
+	onTargetFocused: () => void;
 };
 
-export function SettingsPage({ snapshot, tools }: Props) {
+export function SettingsPage({ snapshot, tools, appUpdate, onUpdate, focusTarget, onTargetFocused }: Props) {
 	const { t, i18n } = useTranslation();
 	const { theme, chooseTheme } = useTheme();
 	const language: Language = i18n.resolvedLanguage === "tr" ? "tr" : "en";
 	const [version, setVersion] = useState("");
-	const [appUpdate, setAppUpdate] = useState<Update | null>(null);
-	const [loading, setLoading] = useState(true);
-	const [appCheckFailed, setAppCheckFailed] = useState(false);
-	const [appBusy, setAppBusy] = useState(false);
-	const [appUpdateInstalling, setAppUpdateInstalling] = useState(false);
-	const [appUpdateProgress, setAppUpdateProgress] = useState<number | null>(null);
 	const [cookiesBusy, setCookiesBusy] = useState(false);
 	const [cookieDialogOpen, setCookieDialogOpen] = useState(false);
 	const [speedUnit, setSpeedUnit] = useState<"mbps" | "mbit">("mbps");
@@ -86,32 +83,21 @@ export function SettingsPage({ snapshot, tools }: Props) {
 
 	useEffect(() => {
 		let cancelled = false;
-		setLoading(true);
-		void Promise.all([
-			appVersion().catch(() => ""),
-			check().then((update) => ({ update, failed: false }), () => ({ update: null, failed: true })),
-		]).then(([appVer, app]) => {
-			if (cancelled) {
-				return;
-			}
-			setVersion(appVer);
-			setAppUpdate(app.update);
-			setAppCheckFailed(app.failed);
-			setLoading(false);
-		});
-		return () => {
-			cancelled = true;
-		};
+		void appVersion().then((value) => {
+			if (!cancelled) setVersion(value);
+		}).catch(() => undefined);
+		return () => { cancelled = true; };
 	}, []);
 
-	const appNewer = Boolean(appUpdate);
+	useEffect(() => {
+		if (!focusTarget) return;
+		document.getElementById(focusTarget)?.focus();
+		onTargetFocused();
+	}, [focusTarget, onTargetFocused]);
+
+	const appNewer = Boolean(appUpdate.offer);
 	const downloadRunning = snapshot.queue.some((item) => item.status === "active") || snapshot.progress != null;
 
-	function updateTools() {
-		void tools.updateAll().then(() => {
-			toast.add({ title: t("tools.updated"), type: "success" });
-		}).catch((error: unknown) => toastError(error, t("settings.updateFailed")));
-	}
 	const cookiesBrowsers = ["disabled", "firefox", "manual"] as const;
 	const cookiesBrowserItems = cookiesBrowsers.map((browser) => ({
 		value: browser,
@@ -135,36 +121,6 @@ export function SettingsPage({ snapshot, tools }: Props) {
 			toastError(err, t("settings.cookiesBrowserFailed"));
 		} finally {
 			setCookiesBusy(false);
-		}
-	}
-
-	async function installAppUpdate() {
-		if (!appUpdate) {
-			return;
-		}
-		setAppBusy(true);
-		setAppUpdateInstalling(false);
-		setAppUpdateProgress(null);
-		let downloaded = 0;
-		let contentLength: number | undefined;
-		try {
-			await appUpdate.downloadAndInstall((event) => {
-				if (event.event === "Started") {
-					contentLength = event.data.contentLength;
-				} else if (event.event === "Progress") {
-					downloaded += event.data.chunkLength;
-					if (contentLength) {
-						setAppUpdateProgress(Math.min(100, Math.round((downloaded / contentLength) * 100)));
-					}
-				} else if (event.event === "Finished") {
-					setAppUpdateInstalling(true);
-				}
-			});
-			await relaunch();
-		} catch (err) {
-			toastError(err, t("settings.updateFailed"));
-			setAppBusy(false);
-			setAppUpdateInstalling(false);
 		}
 	}
 
@@ -252,7 +208,7 @@ export function SettingsPage({ snapshot, tools }: Props) {
 								void setCookiesBrowser(value as CookiesBrowser).catch((err) => toastError(err, t("settings.cookiesBrowserFailed"))).finally(() => setCookiesBusy(false));
 							}
 							}}>
-								<SelectTrigger aria-labelledby="cookies-browser-label" className="!h-9 !w-full">
+								<SelectTrigger id="cookies-browser-control" aria-labelledby="cookies-browser-label" className="!h-9 !w-full">
 									{cookiesBusy ? <Spinner data-icon="inline-start" /> : null}
 									<SelectValue />
 								</SelectTrigger>
@@ -279,34 +235,34 @@ export function SettingsPage({ snapshot, tools }: Props) {
 								<Badge variant="outline">{version || "—"}</Badge>
 							</div>
 							<div role="status" className="mt-2 pl-6">
-								<Badge variant={loading ? "secondary" : appCheckFailed ? "destructive" : appNewer ? "secondary" : "success"}>
-									{loading ? <Spinner /> : appCheckFailed ? <CircleAlertIcon /> : appNewer ? <DownloadIcon /> : <CheckIcon />}
-									{loading ? t("settings.updateChecking") : appCheckFailed ? t("settings.updateCheckFailed") : appNewer ? t("settings.updateFound", { version: appUpdate?.version }) : t("settings.updateNone")}
+								<Badge variant={appUpdate.checking ? "secondary" : appUpdate.failed ? "destructive" : appNewer ? "secondary" : "success"}>
+									{appUpdate.checking ? <Spinner /> : appUpdate.failed ? <CircleAlertIcon /> : appNewer ? <DownloadIcon /> : <CheckIcon />}
+									{appUpdate.checking ? t("settings.updateChecking") : appUpdate.failed ? t("settings.updateCheckFailed") : appNewer ? t("settings.updateFound", { version: appUpdate.offer?.version }) : t("settings.updateNone")}
 								</Badge>
 							</div>
 						</div>
-						{appNewer ? <Button type="button" size="sm" className="sm:justify-self-end" disabled={appBusy || downloadRunning} onClick={() => void installAppUpdate()}>
-							{appBusy ? <Spinner data-icon="inline-start" /> : null}
-							{downloadRunning ? t("settings.updateWaitForDownloads") : appBusy ? appUpdateInstalling ? t("settings.updateInstalling") : appUpdateProgress == null ? t("settings.updateDownloading") : t("settings.updateProgress", { percent: appUpdateProgress }) : t("settings.updateAction")}
+						{appNewer ? <Button type="button" size="sm" className="sm:justify-self-end" disabled={downloadRunning || appUpdate.checking} onClick={() => void onUpdate("app")}>
+							{t(downloadRunning ? "settings.updateWaitForDownloads" : "settings.updateAction")}
 						</Button> : null}
 					</div>
 					<div className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
 						<div className="min-w-0">
 							<div className="flex flex-wrap items-center gap-2">
 								<FileIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-								<h3 className="text-sm font-medium">{t("settings.thirdPartyTools")}</h3>
+								<h3 id="third-party-tools-heading" tabIndex={-1} className="text-sm font-medium">{t("settings.thirdPartyTools")}</h3>
 							</div>
 							<div role="status" className="mt-2 pl-6">
 								<Badge variant={!tools.ready || tools.checking ? "secondary" : tools.checkFailed ? "destructive" : tools.status?.update_available ? "secondary" : "success"}>
 									{!tools.ready || tools.checking ? <Spinner /> : tools.checkFailed ? <CircleAlertIcon /> : tools.status?.update_available ? <DownloadIcon /> : <CheckIcon />}
-									{!tools.ready || tools.checking ? t("settings.updateChecking") : tools.checkFailed ? t("tools.checkFailed") : tools.status?.update_available ? t("tools.updateAvailable") : t("tools.allUpToDate")}
+									{!tools.ready || tools.checking ? t("settings.updateChecking") : tools.checkFailed ? t("tools.checkFailed") : tools.status?.update_available ? t("tools.updateAvailable") : t("settings.updateNone")}
 								</Badge>
 							</div>
-							{tools.updating ? <p className="mt-2 pl-6 text-sm text-muted-foreground">
+							{tools.status ? <div className="pl-6"><ToolVersions tools={tools.status.tools} /></div> : null}
+						{tools.updating ? <p className="mt-2 pl-6 text-sm text-muted-foreground">
 								{tools.progress?.tool ? t(`tools.${tools.progress.phase}`, { tool: t(`tools.names.${tools.progress.tool}`, tools.progress.tool) }) : t("tools.updating")}
 							</p> : null}
 						</div>
-						{tools.status?.update_available ? <Button type="button" size="sm" className="sm:justify-self-end" disabled={tools.updating || downloadRunning} onClick={updateTools}>
+						{tools.status?.update_available ? <Button type="button" size="sm" className="sm:justify-self-end" disabled={tools.updating || downloadRunning} onClick={() => void onUpdate("tools")}>
 							{tools.updating ? <Spinner data-icon="inline-start" /> : null}
 							{downloadRunning ? t("settings.updateWaitForDownloads") : tools.updating ? t("settings.updateInProgress") : t("settings.updateAction")}
 						</Button> : tools.checkFailed ? <Button type="button" size="sm" variant="outline" className="sm:justify-self-end" disabled={tools.checking} onClick={() => void tools.checkUpdates().catch(() => undefined)}>

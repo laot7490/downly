@@ -11,11 +11,11 @@ export type ToolsController = {
 	checkFailed: boolean;
 	checking: boolean;
 	updating: boolean;
-	updateDialogOpen: boolean;
-	dismissUpdateDialog: () => void;
+	updateNoticeOpen: boolean;
+	dismissUpdateNotice: () => void;
 	retryInstall: () => void;
 	checkUpdates: () => Promise<void>;
-	updateAll: () => Promise<void>;
+	updateAll: () => Promise<ToolsStatus>;
 };
 
 export function useTools(): ToolsController {
@@ -26,7 +26,7 @@ export function useTools(): ToolsController {
 	const [checkFailed, setCheckFailed] = useState(false);
 	const [checking, setChecking] = useState(false);
 	const [updating, setUpdating] = useState(false);
-	const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
+	const [updateNoticeOpen, setUpdateNoticeOpen] = useState(false);
 	const active = useRef(true);
 	const progressListener = useRef<UnlistenFn | null>(null);
 	const handleProgress = useCallback((next: ToolProgress) => {
@@ -39,8 +39,8 @@ export function useTools(): ToolsController {
 			const next = await manageTools("check");
 			if (active.current) {
 				setStatus(next);
-				setCheckFailed(false);
-				if (showPrompt && next.update_available) setUpdateDialogOpen(true);
+				setCheckFailed(next.check_incomplete);
+				if (showPrompt && next.update_available) setUpdateNoticeOpen(true);
 			}
 		} catch (error) {
 			if (active.current) setCheckFailed(true);
@@ -100,17 +100,21 @@ export function useTools(): ToolsController {
 	}, [ensureInstalled, handleProgress]);
 
 	const updateAll = useCallback(async () => {
+		setProgress(null);
 		setUpdating(true);
 		try {
 			const next = await manageTools("update");
 			if (active.current) {
 				setStatus(next);
-				setCheckFailed(false);
-				setUpdateDialogOpen(false);
-				setProgress(null);
+				setCheckFailed(next.check_incomplete);
+				setUpdateNoticeOpen(false);
 			}
+			return next;
 		} finally {
-			if (active.current) setUpdating(false);
+			if (active.current) {
+				setProgress(null);
+				setUpdating(false);
+			}
 		}
 	}, []);
 
@@ -122,8 +126,8 @@ export function useTools(): ToolsController {
 		checkFailed,
 		checking,
 		updating,
-		updateDialogOpen,
-		dismissUpdateDialog: () => setUpdateDialogOpen(false),
+		updateNoticeOpen,
+		dismissUpdateNotice: () => setUpdateNoticeOpen(false),
 		retryInstall: () => void retryInstall(),
 		checkUpdates: () => checkUpdates(true),
 		updateAll,

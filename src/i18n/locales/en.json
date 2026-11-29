@@ -213,8 +213,7 @@
 		"cookiesChooseFile": "Choose TXT file",
 		"cookiesReplace": "Replace file",
 		"cookiesUpdated": "File added: {{date}}.",
-		"cookiesStaleTitle": "Refresh your cookies",
-		"cookiesStaleBody": "Your manual cookie file is over a week old. To keep your session current, use the extension's “Export all cookies” option and add a new cookies.txt file in Netscape format.",
+		"cookiesNeverRemind": "Don't show again",
 		"cookiesOpenSettings": "Open settings",
 		"cookiesBrowsers": {
 			"disabled": "Disabled",
@@ -232,7 +231,6 @@
 		"updateFound": "Version {{version}} is available.",
 		"updateFailed": "Could not install the update.",
 		"updateDownloading": "Downloading update…",
-		"updateProgress": "Downloading update ({{percent}}%)",
 		"updateInstalling": "Installing update…",
 		"updateInProgress": "Updating…",
 		"updateWaitForDownloads": "Finish downloads before updating.",
@@ -252,6 +250,19 @@
 			"dark": "Dark"
 		}
 	},
+	"notices": {
+		"label": "Notifications",
+		"close": "Dismiss notification: {{title}}",
+		"appTitle": "Downly v{{version}} is available",
+		"appBody": "Downly will restart after installation.",
+		"toolsTitle": "Third-party update",
+		"toolsDetails": "Details",
+		"toolsBody": "Download and install the new versions together.",
+		"cookiesTitle": "Refresh your cookie file",
+		"cookiesBody": "Your manual cookie file is over a week old.",
+		"appUpdating": "Updating Downly…",
+		"transferProgress": "{{received}} / {{total}} · {{percent}}"
+	},
 	"tools": {
 		"installTitle": "Downloading required tools",
 		"installBody": "Required tools are being installed so downloads can work. The app is unavailable until installation finishes.",
@@ -265,7 +276,7 @@
 		"retry": "Retry",
 		"quit": "Quit app",
 		"updateAvailable": "An update is available for these tools.",
-		"allUpToDate": "All tools are up to date.",
+		"versionChange": "From version {{current}} to {{target}}",
 		"updated": "Third-party tools are up to date.",
 		"updating": "Updating third-party tools…",
 		"names": {

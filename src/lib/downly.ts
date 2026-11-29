@@ -166,9 +166,9 @@ settings: { download_dir: string; cookies_browser: CookiesBrowser; cookies_updat
 
 export type CookiesBrowser = "disabled" | "firefox" | "manual";
 
-export type ToolVersion = { id: string; version: string | null };
+export type ToolVersion = { id: string; version: string | null; update_version: string | null };
 export type ToolsAction = "ensure" | "check" | "update";
-export type ToolsStatus = { tools: ToolVersion[]; update_available: boolean };
+export type ToolsStatus = { tools: ToolVersion[]; update_available: boolean; check_incomplete: boolean };
 export type ToolProgress = {
 	tool: string;
 	phase: "checking" | "failed" | "downloading" | "verifying" | "installing";

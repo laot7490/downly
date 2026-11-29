@@ -213,8 +213,7 @@
 		"cookiesChooseFile": "TXT dosyası seç",
 		"cookiesReplace": "Dosyayı yenile",
 		"cookiesUpdated": "Dosya tarihi: {{date}}.",
-		"cookiesStaleTitle": "Çerezleri yenilemeniz önerilir",
-		"cookiesStaleBody": "Manuel çerez dosyanız bir haftadan eski. Oturumun güncel kalması için eklentiyle “Export all cookies” seçeneğini kullanıp Netscape biçiminde yeni bir cookies.txt dosyası ekleyin.",
+		"cookiesNeverRemind": "Bir daha gösterme",
 		"cookiesOpenSettings": "Ayarları aç",
 		"cookiesBrowsers": {
 			"disabled": "Kapalı",
@@ -232,7 +231,6 @@
 		"updateFound": "{{version}} sürümü hazır.",
 		"updateFailed": "Güncelleme kurulamadı.",
 		"updateDownloading": "Güncelleme indiriliyor…",
-		"updateProgress": "Güncelleme indiriliyor ({{percent}}%)",
 		"updateInstalling": "Güncelleme kuruluyor…",
 		"updateInProgress": "Güncelleniyor…",
 		"updateWaitForDownloads": "Güncellemeden önce indirmeleri bitirin.",
@@ -252,6 +250,19 @@
 			"dark": "Koyu"
 		}
 	},
+	"notices": {
+		"label": "Bildirimler",
+		"close": "Bildirimi kapat: {{title}}",
+		"appTitle": "Downly v{{version}} hazır",
+		"appBody": "Kurulum tamamlanınca Downly yeniden başlatılır.",
+		"toolsTitle": "Üçüncü taraf güncellemesi",
+		"toolsDetails": "Detaylar",
+		"toolsBody": "Yeni sürümleri tek seferde indirip kurun.",
+		"cookiesTitle": "Çerez dosyanızı yenileyin",
+		"cookiesBody": "Manuel çerez dosyanız bir haftadan eski.",
+		"appUpdating": "Downly güncelleniyor…",
+		"transferProgress": "{{received}} / {{total}} · {{percent}}"
+	},
 	"tools": {
 		"installTitle": "Gerekli araçlar indiriliyor",
 		"installBody": "İndirme özelliklerini kullanabilmek için gerekli araçlar kuruluyor. Bu işlem tamamlanana kadar uygulama kullanılamaz.",
@@ -265,7 +276,7 @@
 		"retry": "Yeniden dene",
 		"quit": "Uygulamadan çık",
 		"updateAvailable": "Bu araçlar için güncelleme var.",
-		"allUpToDate": "Tüm araçlar güncel.",
+		"versionChange": "{{current}} sürümünden {{target}} sürümüne",
 		"updated": "Üçüncü taraf araçlar güncel.",
 		"updating": "Üçüncü taraf araçlar güncelleniyor…",
 		"names": {

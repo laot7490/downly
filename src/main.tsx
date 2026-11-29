@@ -8,6 +8,14 @@ import "./index.css"
 
 applyTheme(readTheme())
 
+document.addEventListener("contextmenu", (event) => {
+  if (event.target instanceof Element && event.target.closest("input, textarea")) {
+    return
+  }
+
+  event.preventDefault()
+})
+
 const root = document.getElementById("root")
 
 if (!root) {
