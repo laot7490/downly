@@ -1,6 +1,6 @@
 use crate::engine::args::{download_args, probe_playlist_args, probe_video_args};
 use crate::engine::bins::{ToolPaths, ffmpeg_filename, resolve_tools, resolve_ytdlp};
-use crate::engine::classify::{RejectReason, UrlKind, classify_url, screen_url};
+use crate::engine::classify::{RejectReason, UrlKind, classify_url, is_x_status_url, screen_url};
 use crate::engine::cleanup::{choose_output, delete_cancelled, snapshot_id};
 use crate::engine::deno::resolve_deno;
 use crate::engine::filename::file_contains_id;
@@ -88,6 +88,7 @@ pub fn migrate_thumbnails(app: &AppHandle) {
 pub fn probe(app: &AppHandle, url: String) -> Result<ProbeOutcome, String> {
     match screen_url(&url) {
         Err(reason) => Ok(ProbeOutcome::Rejected { reason }),
+        Ok(UrlKind::Video) if is_x_status_url(&url) => run_probe(app, &url, false),
         Ok(UrlKind::Video | UrlKind::Playlist) => run_probe(app, &url, true),
         Ok(UrlKind::Mix) => run_probe(app, &url, false),
         Ok(_) => Ok(ProbeOutcome::Rejected {

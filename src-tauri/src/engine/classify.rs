@@ -65,6 +65,30 @@ pub fn classify_url(input: &str) -> UrlKind {
     UrlKind::Other
 }
 
+pub(crate) fn is_x_status_url(input: &str) -> bool {
+    let Some(url) = parse_loose(input) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if !matches!(
+        host.trim_start_matches("www."),
+        "x.com" | "twitter.com" | "mobile.twitter.com"
+    ) {
+        return false;
+    }
+    url.path_segments()
+        .map(|segments| {
+            segments.collect::<Vec<_>>().windows(2).any(|pair| {
+                pair[0].eq_ignore_ascii_case("status")
+                    && !pair[1].is_empty()
+                    && pair[1].bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+        .unwrap_or(false)
+}
+
 pub fn screen_url(input: &str) -> Result<UrlKind, RejectReason> {
     screen_kind(input, classify_url(input))
 }
@@ -237,7 +261,10 @@ fn is_home_url(input: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{RejectReason, UrlKind, classify_url, extract_video_id, screen_batch, screen_url};
+    use super::{
+        RejectReason, UrlKind, classify_url, extract_video_id, is_x_status_url, screen_batch,
+        screen_url,
+    };
 
     #[test]
     fn classifies_youtube_urls() {
@@ -353,5 +380,17 @@ mod tests {
             extract_video_id("https://www.youtube.com/playlist?list=PL"),
             None
         );
+    }
+
+    #[test]
+    fn recognizes_x_status_urls_only() {
+        assert!(is_x_status_url("https://x.com/user/status/123456789"));
+        assert!(is_x_status_url("https://twitter.com/user/status/123456789"));
+        assert!(is_x_status_url("https://x.com/i/web/status/123456789"));
+        assert!(!is_x_status_url("https://x.com/user"));
+        assert!(!is_x_status_url(
+            "https://example.com/user/status/123456789"
+        ));
+        assert!(!is_x_status_url("https://x.com/user/status/not-a-number"));
     }
 }
