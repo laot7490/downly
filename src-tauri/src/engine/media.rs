@@ -1,4 +1,4 @@
-use crate::engine::classify::{RejectReason, is_youtube_url};
+use crate::engine::classify::{RejectReason, is_x_status_url, is_youtube_url};
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -64,6 +64,22 @@ pub fn parse_probe(stdout: &str, page_url: &str) -> Result<ProbeOutcome, String>
         return Err("unexpected json".into());
     }
     if is_playlist_json(&value) {
+        if is_x_status_url(page_url)
+            && let Some(video) =
+                value
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .and_then(|entries| {
+                        entries.iter().find(|entry| {
+                            entry
+                                .get("formats")
+                                .and_then(Value::as_array)
+                                .is_some_and(|formats| !formats.is_empty())
+                        })
+                    })
+        {
+            return video_from(video);
+        }
         let summary = playlist_from(&value, page_url);
         return Ok(ProbeOutcome::Playlist {
             title: summary.title,
@@ -419,6 +435,41 @@ mod tests {
                 assert_eq!(entries[0].id.as_deref(), Some("aaa"));
                 assert_eq!(entries[1].url, "https://www.youtube.com/watch?v=bbb");
                 assert_eq!(entries[1].thumbnail.as_deref(), Some("https://img/b.jpg"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn treats_x_single_video_plus_card_as_one_video() {
+        let json = r#"
+        {
+          "_type": "playlist",
+          "title": "Post with attached video",
+          "entries": [
+            {
+              "id": "video-123",
+              "title": "Original creator - Video",
+              "formats": [{
+                "format_id": "http-720",
+                "ext": "mp4",
+                "vcodec": "avc1",
+                "acodec": "aac",
+                "url": "https://video.example/video.mp4"
+              }]
+            },
+            {"id": "card-123", "title": "Post card", "formats": []}
+          ]
+        }
+        "#;
+
+        match parse_probe(json, "https://x.com/user/status/123456789").unwrap() {
+            ProbeOutcome::Video {
+                id, title, formats, ..
+            } => {
+                assert_eq!(id, "video-123");
+                assert_eq!(title, "Original creator - Video");
+                assert_eq!(formats.len(), 1);
             }
             other => panic!("{other:?}"),
         }
