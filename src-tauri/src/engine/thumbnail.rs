@@ -115,49 +115,6 @@ fn fetch_thumbnail_bytes(raw_url: &str) -> Option<Vec<u8>> {
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{cache_size, clear_cache};
-    use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn scratch() -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "downly-thumbnails-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&path).unwrap();
-        path
-    }
-
-    #[test]
-    fn reports_and_clears_thumbnail_cache_size() {
-        let root = scratch();
-        let cache = root.join("thumbnails");
-        fs::create_dir_all(&cache).unwrap();
-        fs::write(cache.join("one.webp"), b"123").unwrap();
-        fs::write(cache.join("two.webp"), b"4567").unwrap();
-        assert_eq!(cache_size(&root).unwrap(), 7);
-
-        clear_cache(&root).unwrap();
-
-        assert_eq!(cache_size(&root).unwrap(), 0);
-        assert!(!cache.exists());
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn missing_thumbnail_cache_has_zero_size() {
-        let root = scratch();
-        assert_eq!(cache_size(&root).unwrap(), 0);
-        let _ = fs::remove_dir_all(root);
-    }
-}
-
 pub fn remove_orphans(data_dir: &Path, engine: &Engine) {
     let dir = data_dir.join("thumbnails");
     let referenced = engine
@@ -198,5 +155,48 @@ pub fn remove_orphans(data_dir: &Path, engine: &Engine) {
         {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cache_size, clear_cache};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn scratch() -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "downly-thumbnails-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn reports_and_clears_thumbnail_cache_size() {
+        let root = scratch();
+        let cache = root.join("thumbnails");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("one.webp"), b"123").unwrap();
+        fs::write(cache.join("two.webp"), b"4567").unwrap();
+        assert_eq!(cache_size(&root).unwrap(), 7);
+
+        clear_cache(&root).unwrap();
+
+        assert_eq!(cache_size(&root).unwrap(), 0);
+        assert!(!cache.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn missing_thumbnail_cache_has_zero_size() {
+        let root = scratch();
+        assert_eq!(cache_size(&root).unwrap(), 0);
+        let _ = fs::remove_dir_all(root);
     }
 }
