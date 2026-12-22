@@ -39,6 +39,37 @@ pub fn download_thumbnail(data_dir: &Path, id: &str, url: Option<&str>) -> Optio
     Some(path.to_string_lossy().into_owned())
 }
 
+pub fn cache_size(data_dir: &Path) -> Result<u64, String> {
+    let dir = data_dir.join("thumbnails");
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.to_string()),
+    };
+    entries
+        .map(|entry| {
+            let entry = entry.map_err(|err| err.to_string())?;
+            let metadata = entry.metadata().map_err(|err| err.to_string())?;
+            Ok(if metadata.is_file() {
+                metadata.len()
+            } else {
+                0
+            })
+        })
+        .try_fold(0u64, |total, size| {
+            size.map(|size| total.saturating_add(size))
+        })
+}
+
+pub fn clear_cache(data_dir: &Path) -> Result<(), String> {
+    let dir = data_dir.join("thumbnails");
+    match fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn fetch_thumbnail_bytes(raw_url: &str) -> Option<Vec<u8>> {
     let mut url = Url::parse(raw_url).ok()?;
     if url.scheme() != "https" {
@@ -124,5 +155,48 @@ pub fn remove_orphans(data_dir: &Path, engine: &Engine) {
         {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cache_size, clear_cache};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn scratch() -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "downly-thumbnails-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn reports_and_clears_thumbnail_cache_size() {
+        let root = scratch();
+        let cache = root.join("thumbnails");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("one.webp"), b"123").unwrap();
+        fs::write(cache.join("two.webp"), b"4567").unwrap();
+        assert_eq!(cache_size(&root).unwrap(), 7);
+
+        clear_cache(&root).unwrap();
+
+        assert_eq!(cache_size(&root).unwrap(), 0);
+        assert!(!cache.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn missing_thumbnail_cache_has_zero_size() {
+        let root = scratch();
+        assert_eq!(cache_size(&root).unwrap(), 0);
+        let _ = fs::remove_dir_all(root);
     }
 }

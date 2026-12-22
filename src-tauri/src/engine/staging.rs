@@ -1,5 +1,5 @@
 use crate::engine::format::Selection;
-use crate::engine::queue::{Engine, HistoryStatus};
+use crate::engine::queue::{Engine, HistoryItem, HistoryStatus, Item};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -16,23 +16,98 @@ struct TransferProgress {
 }
 
 pub fn item_stage_dir(data_dir: &Path, url: &str, selection: &Selection) -> PathBuf {
+    data_dir.join("temp").join(stage_key(url, selection))
+}
+
+fn stage_key(url: &str, selection: &Selection) -> String {
     let selection = serde_json::to_vec(selection).unwrap_or_default();
     let mut digest = Sha256::new();
     digest.update(url.as_bytes());
     digest.update([0]);
     digest.update(selection);
-    data_dir.join("temp").join(hex::encode(digest.finalize()))
+    hex::encode(digest.finalize())
 }
 
-pub fn cleanup_orphans(data_dir: &Path, referenced: &[PathBuf]) {
-    let root = data_dir.join("temp");
-    let Ok(entries) = fs::read_dir(&root) else {
-        return;
+pub fn item_stage_dir_at(
+    download_dir: &Path,
+    url: &str,
+    selection: &Selection,
+    use_temp_downloads: bool,
+) -> PathBuf {
+    let root = if use_temp_downloads {
+        std::env::temp_dir().join("Downly")
+    } else {
+        download_dir.join(".downly")
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() && !referenced.iter().any(|candidate| candidate == &path) {
-            let _ = fs::remove_dir_all(path);
+    root.join(stage_key(url, selection))
+}
+
+fn stored_stage_path(
+    data_dir: &Path,
+    staging_dir: Option<&str>,
+    url: &str,
+    selection: &Selection,
+) -> PathBuf {
+    staging_dir
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| item_stage_dir(data_dir, url, selection))
+}
+
+pub fn item_stage_path(data_dir: &Path, item: &Item) -> PathBuf {
+    stored_stage_path(
+        data_dir,
+        item.staging_dir.as_deref(),
+        &item.url,
+        &item.selection,
+    )
+}
+
+pub fn history_stage_path(data_dir: &Path, item: &HistoryItem) -> PathBuf {
+    stored_stage_path(
+        data_dir,
+        item.staging_dir.as_deref(),
+        &item.url,
+        &item.selection,
+    )
+}
+
+pub fn remove_item_stage(path: &Path) {
+    let _ = fs::remove_dir_all(path);
+    if path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == ".downly" || name == "Downly")
+        && path.parent().is_some_and(|parent| {
+            fs::read_dir(parent).is_ok_and(|mut entries| entries.next().is_none())
+        })
+        && let Some(parent) = path.parent()
+    {
+        let _ = fs::remove_dir(parent);
+    }
+}
+
+pub fn remove_empty_item_stage(path: &Path) {
+    if fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none()) {
+        remove_item_stage(path);
+    }
+}
+
+pub fn cleanup_orphans(data_dir: &Path, additional_roots: &[PathBuf], referenced: &[PathBuf]) {
+    let mut roots = vec![data_dir.join("temp"), std::env::temp_dir().join("Downly")];
+    roots.extend_from_slice(additional_roots);
+    for root in roots {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && !referenced.iter().any(|candidate| candidate == &path) {
+                let _ = fs::remove_dir_all(path);
+            }
+        }
+        if fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_none()) {
+            let _ = fs::remove_dir(root);
         }
     }
 }
@@ -42,17 +117,21 @@ pub fn cleanup_engine_orphans(data_dir: &Path, engine: &Engine) {
         .pending
         .iter()
         .chain(engine.active.iter())
-        .map(|item| item_stage_dir(data_dir, &item.url, &item.selection))
+        .map(|item| item_stage_path(data_dir, item))
         .chain(
             engine
                 .session
                 .iter()
                 .chain(engine.history.iter())
                 .filter(|item| item.status == HistoryStatus::Failed)
-                .map(|item| item_stage_dir(data_dir, &item.url, &item.selection)),
+                .map(|item| history_stage_path(data_dir, item)),
         )
         .collect::<Vec<_>>();
-    cleanup_orphans(data_dir, &referenced);
+    cleanup_orphans(
+        data_dir,
+        &[PathBuf::from(&engine.settings.download_dir).join(".downly")],
+        &referenced,
+    );
 }
 
 pub fn publish(
@@ -193,7 +272,7 @@ pub fn publish(
         .find(|(source, _)| source == primary)
         .map(|(_, target)| target)
         .ok_or_else(|| "published output is missing".to_string())?;
-    let _ = fs::remove_dir_all(stage_dir);
+    remove_item_stage(stage_dir);
     Ok(published_primary.to_string_lossy().into_owned())
 }
 
@@ -300,7 +379,8 @@ fn is_cross_device(_error: &std::io::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::publish;
+    use super::{item_stage_dir_at, publish, remove_item_stage};
+    use crate::engine::format::{Preset, Selection};
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -316,6 +396,28 @@ mod tests {
         ));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn stage_location_follows_setting_and_cleans_empty_download_stage_root() {
+        let root = scratch();
+        let downloads = root.join("downloads");
+        let selection = Selection::Preset {
+            preset: Preset::Video720,
+            save_thumbnail: false,
+            label: String::new(),
+            clip: None,
+        };
+
+        let temp = item_stage_dir_at(&downloads, "url", &selection, true);
+        let local = item_stage_dir_at(&downloads, "url", &selection, false);
+        assert!(temp.starts_with(std::env::temp_dir().join("Downly")));
+        assert!(local.starts_with(downloads.join(".downly")));
+
+        fs::create_dir_all(&local).unwrap();
+        remove_item_stage(&local);
+        assert!(!downloads.join(".downly").exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

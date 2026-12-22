@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open } from "@tauri-apps/plugin-dialog";
-import { CircleHelpIcon, FileIcon, GlobeIcon, PaletteIcon, CookieIcon, DownloadIcon, GaugeIcon, MonitorIcon, SunIcon, MoonIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
+import { FileIcon, GlobeIcon, PaletteIcon, CookieIcon, DownloadIcon, GaugeIcon, MonitorIcon, SunIcon, MoonIcon, CheckIcon, CircleAlertIcon, ImageIcon, Trash2Icon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldTitle } from "@/components/ui/field";
@@ -15,14 +15,14 @@ import { PageShell } from "@/components/downly/page-shell";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { chooseLanguage, type Language } from "@/i18n";
 import { useTheme, type ThemeChoice } from "@/theme";
-import { appVersion, importCookiesFile, setCookiesBrowser, setDownloadSpeedLimit } from "@/lib/api";
+import { appVersion, clearThumbnailCache, getThumbnailCacheSize, importCookiesFile, setCookiesBrowser, setDownloadSpeedLimit, setTempDownloads, setThumbnailCache } from "@/lib/api";
 import { toastError } from "@/lib/errors";
-import type { CookiesBrowser, Snapshot } from "@/lib/downly";
+import { formatBytes, type CookiesBrowser, type Snapshot } from "@/lib/downly";
 import type { ToolsController } from "@/hooks/use-tools";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 const languages: Language[] = ["en", "tr"];
 const themes: ThemeChoice[] = ["system", "light", "dark"];
@@ -44,6 +44,9 @@ export function SettingsPage({ snapshot, tools, appUpdate, onUpdate, focusTarget
 	const [version, setVersion] = useState("");
 	const [cookiesBusy, setCookiesBusy] = useState(false);
 	const [cookieDialogOpen, setCookieDialogOpen] = useState(false);
+	const [clearThumbnailsOpen, setClearThumbnailsOpen] = useState(false);
+	const [thumbnailCacheSize, setThumbnailCacheSize] = useState<number | null>(null);
+	const [thumbnailCacheBusy, setThumbnailCacheBusy] = useState(false);
 	const [speedUnit, setSpeedUnit] = useState<"mbps" | "mbit">("mbps");
 	const [speedInput, setSpeedInput] = useState("");
 	const [speedError, setSpeedError] = useState(false);
@@ -54,6 +57,27 @@ export function SettingsPage({ snapshot, tools, appUpdate, onUpdate, focusTarget
 		if (speedLimitBytesPerSecond == null) setSpeedInput("");
 		else setSpeedInput(String(Number((speedLimitBytesPerSecond / (speedUnit === "mbps" ? 1_000_000 : 125_000)).toFixed(3))));
 	}, [speedLimitBytesPerSecond]);
+
+	useEffect(() => {
+		let cancelled = false;
+		void getThumbnailCacheSize().then((size) => {
+			if (!cancelled) setThumbnailCacheSize(size);
+		}).catch((err) => toastError(err, t("settings.storageFailed")));
+		return () => { cancelled = true; };
+	}, [t]);
+
+	async function confirmClearThumbnails() {
+		setThumbnailCacheBusy(true);
+		try {
+			await clearThumbnailCache();
+			setThumbnailCacheSize(0);
+			setClearThumbnailsOpen(false);
+		} catch (err) {
+			toastError(err, t("settings.storageFailed"));
+		} finally {
+			setThumbnailCacheBusy(false);
+		}
+	}
 
 	function changeSpeedUnit(unit: "mbps" | "mbit") {
 		if (unit === speedUnit) return;
@@ -161,12 +185,23 @@ export function SettingsPage({ snapshot, tools, appUpdate, onUpdate, focusTarget
 				<div className="divide-y divide-border/60 rounded-xl border border-border/70 bg-card px-4">
 					<DownloadFolderField path={snapshot.settings.download_dir} />
 					<Field className="py-3">
-						<div className="flex items-center justify-between gap-4">
-							<span id="speed-limit-label" className="flex min-w-0 items-center gap-2 text-sm font-medium">
-								<GaugeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-								{t("settings.speedLimit")}
-							</span>
-							<Checkbox className="size-5 after:inset-0" id="speed-limit-enabled" aria-labelledby="speed-limit-label" checked={speedLimitEnabled} onCheckedChange={(checked) => {
+						<div className="flex items-start justify-between gap-4">
+							<div className="min-w-0 space-y-1">
+								<FieldTitle id="temp-downloads-label"><DownloadIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />{t("settings.tempDownloads")}</FieldTitle>
+								<p className="pl-6 text-xs leading-4 text-muted-foreground">{t("settings.tempDownloadsDescription")}</p>
+							</div>
+							<Checkbox className="size-5 shrink-0 after:inset-0" id="temp-downloads-enabled" aria-labelledby="temp-downloads-label" checked={snapshot.settings.use_temp_downloads} onCheckedChange={(checked) => {
+								void setTempDownloads(checked === true).catch((err) => toastError(err, t("settings.tempDownloadsFailed")));
+							}} />
+						</div>
+					</Field>
+					<Field className="py-3">
+						<div className="flex items-start justify-between gap-4">
+							<div className="min-w-0 space-y-1">
+								<FieldTitle id="speed-limit-label"><GaugeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />{t("settings.speedLimit")}</FieldTitle>
+								<p className="pl-6 text-xs leading-4 text-muted-foreground">{t("settings.speedLimitDescription")}</p>
+							</div>
+							<Checkbox className="size-5 shrink-0 after:inset-0" id="speed-limit-enabled" aria-labelledby="speed-limit-label" checked={speedLimitEnabled} onCheckedChange={(checked) => {
 								setSpeedLimitEnabled(checked === true);
 								if (checked === true) { setSpeedInput(""); setSpeedError(false); }
 								else {
@@ -178,7 +213,6 @@ export function SettingsPage({ snapshot, tools, appUpdate, onUpdate, focusTarget
 								}
 							}} />
 						</div>
-						<p className="pl-6 text-xs text-muted-foreground">{t("settings.speedLimitNote")}</p>
 						{speedLimitEnabled ? <div className="flex w-full max-w-sm items-start gap-2 pl-6">
 							<div className="flex-1">
 								<Input className="!h-9" aria-label={t("settings.speedLimitValue")} placeholder={t(speedUnit === "mbps" ? "settings.speedLimitPlaceholderMb" : "settings.speedLimitPlaceholderMbps")} inputMode="decimal" value={speedInput} aria-invalid={speedError} onChange={(event) => { setSpeedInput(event.target.value); setSpeedError(false); }} onBlur={() => { if (speedInput.trim()) void saveSpeedLimit(); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void saveSpeedLimit(); } }} />
@@ -191,16 +225,11 @@ export function SettingsPage({ snapshot, tools, appUpdate, onUpdate, focusTarget
 						</div> : null}
 					</Field>
 					<Field orientation="horizontal" className="flex-col items-start justify-between gap-3 py-3 sm:flex-row sm:items-center">
-						<FieldTitle id="cookies-browser-label"><CookieIcon className="size-4 text-muted-foreground" />
-							{t("settings.cookiesBrowser")}
-							<Tooltip>
-								<TooltipTrigger render={<button type="button" aria-label={t("settings.cookiesBrowserInfo")} className="rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>
-									<CircleHelpIcon className="size-3.5" aria-hidden="true" />
-								</TooltipTrigger>
-								<TooltipContent>{t("settings.cookiesBrowserTooltip")}</TooltipContent>
-							</Tooltip>
-						</FieldTitle>
-						<div className="w-full min-w-0 sm:w-96 sm:flex-none">
+						<div className="min-w-0 flex-1 space-y-1">
+							<FieldTitle id="cookies-browser-label"><CookieIcon className="size-4 text-muted-foreground" />{t("settings.cookiesBrowser")}</FieldTitle>
+							<p className="pl-6 text-xs leading-4 text-muted-foreground">{t("settings.cookiesBrowserDescription")}</p>
+						</div>
+						<div className="w-full min-w-0 sm:w-80 sm:flex-none">
 							<Select items={cookiesBrowserItems} value={snapshot.settings.cookies_browser} disabled={cookiesBusy} onValueChange={(value) => {
 							if (value === "manual") setCookieDialogOpen(true);
 							else if (value === "disabled" || value === "firefox") {
@@ -220,6 +249,31 @@ export function SettingsPage({ snapshot, tools, appUpdate, onUpdate, focusTarget
 								{t("settings.cookiesUpdated", { date: snapshot.settings.cookies_updated_at ? new Date(snapshot.settings.cookies_updated_at * 1000).toLocaleDateString() : "" })}
 								<Button type="button" variant="link" size="sm" className="h-auto px-1" disabled={cookiesBusy} onClick={() => setCookieDialogOpen(true)}>{t("settings.cookiesReplace")}</Button>
 							</p> : null}
+						</div>
+					</Field>
+				</div>
+			</section>
+			<section aria-labelledby="storage-heading">
+				<h2 id="storage-heading" className="mb-2 text-xs font-medium text-muted-foreground">{t("settings.storage")}</h2>
+				<div className="divide-y divide-border/60 rounded-xl border border-border/70 bg-card px-4">
+					<Field className="py-3">
+						<div className="flex items-start justify-between gap-4">
+							<div className="min-w-0 space-y-1">
+								<FieldTitle id="thumbnail-cache-label"><ImageIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />{t("settings.cacheThumbnails")}</FieldTitle>
+								<p className="pl-6 text-xs leading-4 text-muted-foreground">{t("settings.cacheThumbnailsDescription")}</p>
+							</div>
+							<Checkbox className="size-5 shrink-0 after:inset-0" id="thumbnail-cache-enabled" aria-labelledby="thumbnail-cache-label" checked={snapshot.settings.cache_thumbnails} onCheckedChange={(checked) => {
+								void setThumbnailCache(checked === true).catch((err) => toastError(err, t("settings.storageFailed")));
+							}} />
+						</div>
+					</Field>
+					<Field orientation="horizontal" className="flex-col items-start justify-between gap-3 py-3 sm:flex-row sm:items-center">
+						<FieldTitle id="clear-thumbnails-label"><Trash2Icon className="size-4 text-muted-foreground" aria-hidden="true" />{t("settings.thumbnailCache")}</FieldTitle>
+						<div className="flex w-full items-center justify-between gap-3 sm:w-auto">
+							<span className="text-xs tabular-nums text-muted-foreground" aria-live="polite">{thumbnailCacheSize == null ? "—" : formatBytes(thumbnailCacheSize)}</span>
+							<Button type="button" variant="outline" size="sm" disabled={thumbnailCacheBusy || thumbnailCacheSize === 0} onClick={() => setClearThumbnailsOpen(true)}>
+								<Trash2Icon data-icon="inline-start" />{t("settings.clearThumbnails")}
+							</Button>
 						</div>
 					</Field>
 				</div>
@@ -285,6 +339,20 @@ export function SettingsPage({ snapshot, tools, appUpdate, onUpdate, focusTarget
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>
+			<AlertDialog open={clearThumbnailsOpen} onOpenChange={(open) => !thumbnailCacheBusy && setClearThumbnailsOpen(open)}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>{t("settings.clearThumbnailsTitle")}</AlertDialogTitle>
+						<AlertDialogDescription>{t("settings.clearThumbnailsBody", { size: thumbnailCacheSize == null ? "—" : formatBytes(thumbnailCacheSize) })}</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel disabled={thumbnailCacheBusy}>{t("settings.clearThumbnailsCancel")}</AlertDialogCancel>
+						<AlertDialogAction disabled={thumbnailCacheBusy} onClick={() => void confirmClearThumbnails()}>
+							{thumbnailCacheBusy ? <Spinner /> : null}{t("settings.clearThumbnailsConfirm")}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 			<p className="text-right text-xs text-muted-foreground">
 				made with <span className="text-red-500">❤️</span> laot
 			</p>

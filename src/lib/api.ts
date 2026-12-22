@@ -54,6 +54,22 @@ export function setDownloadDir(path: string) {
 	return invoke<void>("set_download_dir", { path });
 }
 
+export function setTempDownloads(enabled: boolean) {
+	return invoke<void>("set_temp_downloads", { enabled });
+}
+
+export function setThumbnailCache(enabled: boolean) {
+	return invoke<void>("set_thumbnail_cache", { enabled });
+}
+
+export function getThumbnailCacheSize() {
+	return invoke<number>("thumbnail_cache_size");
+}
+
+export function clearThumbnailCache() {
+	return invoke<void>("clear_thumbnail_cache");
+}
+
 export function setCookiesBrowser(browser: CookiesBrowser) {
 	return invoke<void>("set_cookies_browser", { browser });
 }

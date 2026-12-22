@@ -129,6 +129,8 @@ fn read_settings(data_dir: &Path, downloads: &Path) -> Settings {
         download_dir: default_download_dir(downloads)
             .to_string_lossy()
             .into_owned(),
+        use_temp_downloads: true,
+        cache_thumbnails: true,
         cookies_browser: CookiesBrowser::default(),
         cookies_updated_at: None,
         download_speed_limit_bytes_per_second: None,

@@ -109,6 +109,28 @@ pub fn set_download_dir(app: AppHandle, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_temp_downloads(app: AppHandle, enabled: bool) -> Result<(), String> {
+    runner::set_temp_downloads(&app, enabled)
+}
+
+#[tauri::command]
+pub fn set_thumbnail_cache(app: AppHandle, enabled: bool) -> Result<(), String> {
+    runner::set_thumbnail_cache(&app, enabled)
+}
+
+#[tauri::command]
+pub fn thumbnail_cache_size(app: AppHandle) -> Result<u64, String> {
+    let downly = app.state::<Downly>();
+    crate::engine::thumbnail::cache_size(&downly.data_dir)
+}
+
+#[tauri::command]
+pub fn clear_thumbnail_cache(app: AppHandle) -> Result<(), String> {
+    let downly = app.state::<Downly>();
+    crate::engine::thumbnail::clear_cache(&downly.data_dir)
+}
+
+#[tauri::command]
 pub fn set_cookies_browser(app: AppHandle, browser: CookiesBrowser) -> Result<(), String> {
     runner::set_cookies_browser(&app, browser)
 }

@@ -12,7 +12,10 @@ use crate::engine::queue::{
     CookiesBrowser, EnqueueItem, EnqueueOutcome, HistoryStatus, Item, Snapshot,
 };
 use crate::engine::retry::{MAX_ATTEMPTS, should_retry};
-use crate::engine::staging::{item_stage_dir, publish as publish_staged_files};
+use crate::engine::staging::{
+    history_stage_path, item_stage_dir, item_stage_dir_at, item_stage_path,
+    publish as publish_staged_files, remove_empty_item_stage, remove_item_stage,
+};
 use crate::state::{Downly, lock};
 use crate::store;
 use std::path::{Path, PathBuf};
@@ -36,6 +39,9 @@ pub fn migrate_thumbnails(app: &AppHandle) {
         let downly = app.state::<Downly>();
         let pending = {
             let engine = lock(&downly.engine);
+            if !engine.settings.cache_thumbnails {
+                return;
+            }
             engine
                 .pending
                 .iter()
@@ -165,6 +171,9 @@ pub fn enqueue(app: &AppHandle, items: Vec<EnqueueItem>) -> Result<Vec<EnqueueOu
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let downly = app.state::<Downly>();
+            if !lock(&downly.engine).settings.cache_thumbnails {
+                return;
+            }
             let thumbnail_updates = thumbnail_jobs
                 .iter()
                 .map(|(id, url)| {
@@ -212,7 +221,8 @@ pub fn update_queue_metadata(
             store::save(&downly.data_dir, &engine)?;
         }
         (
-            thumbnail.filter(|_| !engine.has_local_thumbnail(&id)),
+            thumbnail
+                .filter(|_| engine.settings.cache_thumbnails && !engine.has_local_thumbnail(&id)),
             changed.then(|| engine.snapshot()),
         )
     };
@@ -305,13 +315,13 @@ pub fn cancel_item(app: &AppHandle, id: String) -> Result<(), String> {
             .pending
             .iter()
             .find(|item| item.id == id)
-            .map(|item| item_stage_dir(&downly.data_dir, &item.url, &item.selection));
+            .map(|item| item_stage_path(&downly.data_dir, item));
         let active = engine.cancel_item(&id)?;
         store::save(&downly.data_dir, &engine)?;
         (active, removed_stage)
     };
     if let Some(stage) = removed_stage {
-        let _ = std::fs::remove_dir_all(stage);
+        remove_item_stage(&stage);
     }
     if active {
         downly.finish_live_recording.store(false, Ordering::SeqCst);
@@ -332,17 +342,17 @@ pub fn clear_queue(app: &AppHandle) -> Result<(), String> {
         let active_stage = engine
             .active
             .as_ref()
-            .map(|item| item_stage_dir(&downly.data_dir, &item.url, &item.selection));
+            .map(|item| item_stage_path(&downly.data_dir, item));
         let removed_stages = engine
             .pending
             .iter()
-            .map(|item| item_stage_dir(&downly.data_dir, &item.url, &item.selection))
+            .map(|item| item_stage_path(&downly.data_dir, item))
             .chain(
                 engine
                     .session
                     .iter()
                     .filter(|item| item.status == HistoryStatus::Failed)
-                    .map(|item| item_stage_dir(&downly.data_dir, &item.url, &item.selection)),
+                    .map(|item| history_stage_path(&downly.data_dir, item)),
             )
             .filter(|stage| Some(stage) != active_stage.as_ref())
             .collect::<Vec<_>>();
@@ -352,7 +362,7 @@ pub fn clear_queue(app: &AppHandle) -> Result<(), String> {
         (active, removed_stages)
     };
     for stage in removed_stages {
-        let _ = std::fs::remove_dir_all(stage);
+        remove_item_stage(&stage);
     }
     if active {
         if let Some(flag) = lock(&downly.download_cancel).clone() {
@@ -372,19 +382,21 @@ pub fn remove(app: &AppHandle, id: String) -> Result<(), String> {
             .pending
             .iter()
             .find(|item| item.id == id)
-            .map(|item| item_stage_dir(&downly.data_dir, &item.url, &item.selection));
+            .map(|item| item_stage_path(&downly.data_dir, item));
         engine.remove_pending(&id)?;
         store::save(&downly.data_dir, &engine)?;
         crate::engine::thumbnail::remove_orphans(&downly.data_dir, &engine);
         if let Some(stage) = stage {
-            let still_referenced =
-                engine.pending.iter().any(|item| {
-                    item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
-                }) || engine.active.iter().any(|item| {
-                    item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
-                });
+            let still_referenced = engine
+                .pending
+                .iter()
+                .any(|item| item_stage_path(&downly.data_dir, item) == stage)
+                || engine
+                    .active
+                    .iter()
+                    .any(|item| item_stage_path(&downly.data_dir, item) == stage);
             if !still_referenced {
-                let _ = std::fs::remove_dir_all(stage);
+                remove_item_stage(&stage);
             }
         }
     }
@@ -423,6 +435,28 @@ pub fn set_download_dir(app: &AppHandle, path: String) -> Result<(), String> {
     {
         let mut engine = lock(&downly.engine);
         engine.settings.download_dir = dir.to_string_lossy().into_owned();
+        store::save(&downly.data_dir, &engine)?;
+    }
+    publish(app);
+    Ok(())
+}
+
+pub fn set_temp_downloads(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let downly = app.state::<Downly>();
+    {
+        let mut engine = lock(&downly.engine);
+        engine.settings.use_temp_downloads = enabled;
+        store::save(&downly.data_dir, &engine)?;
+    }
+    publish(app);
+    Ok(())
+}
+
+pub fn set_thumbnail_cache(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let downly = app.state::<Downly>();
+    {
+        let mut engine = lock(&downly.engine);
+        engine.settings.cache_thumbnails = enabled;
         store::save(&downly.data_dir, &engine)?;
     }
     publish(app);
@@ -613,24 +647,23 @@ pub fn remove_failed_session_item(app: &AppHandle, id: String) -> Result<(), Str
             .session
             .iter()
             .find(|item| item.id == id)
-            .map(|item| item_stage_dir(&downly.data_dir, &item.url, &item.selection));
+            .map(|item| history_stage_path(&downly.data_dir, item));
         engine.remove_failed_session_item(&id)?;
         store::save(&downly.data_dir, &engine)?;
         crate::engine::thumbnail::remove_orphans(&downly.data_dir, &engine);
         crate::engine::staging::cleanup_engine_orphans(&downly.data_dir, &engine);
         if let Some(stage) = stage {
-            let still_referenced =
-                engine.pending.iter().any(|item| {
-                    item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
-                }) || engine
+            let still_referenced = engine
+                .pending
+                .iter()
+                .any(|item| item_stage_path(&downly.data_dir, item) == stage)
+                || engine
                     .session
                     .iter()
                     .chain(engine.history.iter())
-                    .any(|item| {
-                        item_stage_dir(&downly.data_dir, &item.url, &item.selection) == stage
-                    });
+                    .any(|item| history_stage_path(&downly.data_dir, item) == stage);
             if !still_referenced {
-                let _ = std::fs::remove_dir_all(stage);
+                remove_item_stage(&stage);
             }
         }
     }
@@ -751,6 +784,14 @@ async fn drive(app: AppHandle) {
         let downly = app.state::<Downly>();
         let stop = {
             let mut engine = lock(&downly.engine);
+            if outcome.status == HistoryStatus::Failed
+                && let Some(stage) = engine
+                    .active
+                    .as_ref()
+                    .and_then(|item| item.staging_dir.as_deref())
+            {
+                remove_empty_item_stage(Path::new(stage));
+            }
             engine.finish_active(outcome.status, outcome.path, outcome.error.clone());
             crate::engine::thumbnail::remove_orphans(&downly.data_dir, &engine);
             let missing = outcome
@@ -776,18 +817,40 @@ async fn drive(app: AppHandle) {
 fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
     let downly = app.state::<Downly>();
     let _finish_live_reset = FinishLiveReset(&downly.finish_live_recording);
-    let (download_dir, flag, speed_limit_bytes_per_second) = {
-        let engine = lock(&downly.engine);
+    let (download_dir, flag, speed_limit_bytes_per_second, stage_dir) = {
+        let mut engine = lock(&downly.engine);
         let download_dir = PathBuf::from(engine.settings.download_dir.clone());
+        let stage_dir = item
+            .staging_dir
+            .as_ref()
+            .map(PathBuf::from)
+            .or_else(|| {
+                let legacy = item_stage_dir(&downly.data_dir, &item.url, &item.selection);
+                legacy.exists().then_some(legacy)
+            })
+            .unwrap_or_else(|| {
+                item_stage_dir_at(
+                    &download_dir,
+                    &item.url,
+                    &item.selection,
+                    engine.settings.use_temp_downloads,
+                )
+            });
+        if let Some(active) = engine.active.as_mut().filter(|active| active.id == item.id) {
+            active.staging_dir = Some(stage_dir.to_string_lossy().into_owned());
+        }
+        if let Err(error) = store::save(&downly.data_dir, &engine) {
+            return ItemOutcome::failed(error);
+        }
         let flag = Arc::new(AtomicBool::new(engine.cancel || engine.cancel_current));
         *lock(&downly.download_cancel) = Some(Arc::clone(&flag));
         (
             download_dir,
             flag,
             engine.settings.download_speed_limit_bytes_per_second,
+            stage_dir,
         )
     };
-    let stage_dir = item_stage_dir(&downly.data_dir, &item.url, &item.selection);
     let _clear = ClearFlag {
         slot: &downly.download_cancel,
     };
@@ -813,7 +876,7 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
             &flag,
         ) {
             Preflight::Cancelled => {
-                let _ = std::fs::remove_dir_all(&stage_dir);
+                remove_item_stage(&stage_dir);
                 return ItemOutcome::cancelled();
             }
             Preflight::Stop(reason) => return ItemOutcome::failed(reason.as_str()),
@@ -875,7 +938,7 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
     match captured {
         Ok(captured) if captured.cancelled || flag.load(Ordering::SeqCst) => {
             delete_cancelled(&stage_dir, &item.video_id, &before, &tracked);
-            let _ = std::fs::remove_dir_all(&stage_dir);
+            remove_item_stage(&stage_dir);
             ItemOutcome::cancelled()
         }
         Ok(_) if finishing_live => {
@@ -897,7 +960,7 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
                     }
                     Err(outcome) if outcome.cancelled => {
                         delete_cancelled(&stage_dir, &item.video_id, &before, &tracked);
-                        let _ = std::fs::remove_dir_all(&stage_dir);
+                        remove_item_stage(&stage_dir);
                         outcome
                     }
                     Err(outcome) => match publish_staged_files(
@@ -942,7 +1005,7 @@ fn run_item(app: &AppHandle, item: &Item) -> ItemOutcome {
                     }
                     Err(outcome) if outcome.cancelled => {
                         delete_cancelled(&stage_dir, &item.video_id, &before, &tracked);
-                        let _ = std::fs::remove_dir_all(&stage_dir);
+                        remove_item_stage(&stage_dir);
                         outcome
                     }
                     Err(outcome) => outcome,
