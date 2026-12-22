@@ -6,12 +6,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     pub download_dir: String,
+    #[serde(default = "default_true")]
+    pub use_temp_downloads: bool,
+    #[serde(default = "default_true")]
+    pub cache_thumbnails: bool,
     #[serde(default)]
     pub cookies_browser: CookiesBrowser,
     #[serde(default)]
     pub cookies_updated_at: Option<u64>,
     #[serde(default)]
     pub download_speed_limit_bytes_per_second: Option<u64>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -65,6 +73,8 @@ pub struct Item {
     pub url: String,
     pub title: String,
     pub thumbnail: Option<String>,
+    #[serde(default)]
+    pub staging_dir: Option<String>,
     pub selection: Selection,
     #[serde(default)]
     pub live_mode: Option<LiveMode>,
@@ -100,6 +110,8 @@ pub struct HistoryItem {
     pub url: String,
     pub title: String,
     pub thumbnail: Option<String>,
+    #[serde(default)]
+    pub staging_dir: Option<String>,
     pub path: Option<String>,
     pub error: Option<String>,
     pub selection: Selection,
@@ -196,6 +208,8 @@ impl Engine {
             history: Vec::new(),
             settings: Settings {
                 download_dir: download_dir.into(),
+                use_temp_downloads: true,
+                cache_thumbnails: true,
                 cookies_browser: CookiesBrowser::default(),
                 cookies_updated_at: None,
                 download_speed_limit_bytes_per_second: None,
@@ -371,6 +385,9 @@ impl Engine {
             url: item.url,
             title: item.title,
             thumbnail: item.thumbnail,
+            staging_dir: (status == HistoryStatus::Failed)
+                .then_some(item.staging_dir)
+                .flatten(),
             path,
             error,
             selection: item.selection,
@@ -532,6 +549,7 @@ impl Engine {
                 url: entry.url,
                 title: entry.title,
                 thumbnail: entry.thumbnail,
+                staging_dir: entry.staging_dir,
                 selection: entry.selection,
                 live_mode: entry.live_mode,
                 preflight_checked: false,
@@ -559,6 +577,7 @@ impl Engine {
             url: entry.url,
             title: entry.title,
             thumbnail: entry.thumbnail,
+            staging_dir: entry.staging_dir,
             selection: entry.selection,
             live_mode: entry.live_mode,
             preflight_checked: false,
@@ -585,6 +604,7 @@ impl Engine {
             url: entry.url,
             title: entry.title,
             thumbnail: entry.thumbnail,
+            staging_dir: entry.staging_dir,
             selection: entry.selection,
             live_mode: entry.live_mode,
             preflight_checked: false,
@@ -691,6 +711,7 @@ impl Engine {
             url: entry.url,
             title: entry.title,
             thumbnail: entry.thumbnail,
+            staging_dir: entry.staging_dir,
             selection: entry.selection,
             live_mode: entry.live_mode,
             preflight_checked: false,
@@ -770,6 +791,7 @@ impl Engine {
             url,
             title,
             thumbnail: item.thumbnail,
+            staging_dir: None,
             selection: item.selection,
             live_mode: item.live_mode,
             preflight_checked: item.preflight_checked,
@@ -917,9 +939,13 @@ mod tests {
         let old_settings = r#"{"download_dir":"D:/Downloads"}"#;
         let settings: Settings = serde_json::from_str(old_settings).unwrap();
         assert_eq!(settings.cookies_browser, CookiesBrowser::Disabled);
+        assert!(settings.use_temp_downloads);
+        assert!(settings.cache_thumbnails);
         let legacy_settings = r#"{"download_dir":"D:/Downloads","cookies_browser":"chrome"}"#;
         let settings: Settings = serde_json::from_str(legacy_settings).unwrap();
         assert_eq!(settings.cookies_browser, CookiesBrowser::Disabled);
+        assert!(settings.use_temp_downloads);
+        assert!(settings.cache_thumbnails);
     }
 
     fn scratch() -> PathBuf {
@@ -1155,6 +1181,7 @@ mod tests {
                 url: "https://www.youtube.com/watch?v=done-video".into(),
                 title: "Done".into(),
                 thumbnail: None,
+                staging_dir: None,
                 path: None,
                 error: None,
                 selection: selection.clone(),
@@ -1170,6 +1197,7 @@ mod tests {
                 url: "https://www.youtube.com/watch?v=failed-video".into(),
                 title: "Failed".into(),
                 thumbnail: None,
+                staging_dir: Some("D:/Downloads/.downly/failed-stage".into()),
                 path: None,
                 error: Some("failed".into()),
                 selection,
@@ -1182,6 +1210,10 @@ mod tests {
         ];
         assert_eq!(engine.retry_failed_session(), 1);
         assert_eq!(engine.pending[0].video_id, "failed-video");
+        assert_eq!(
+            engine.pending[0].staging_dir.as_deref(),
+            Some("D:/Downloads/.downly/failed-stage")
+        );
         assert_eq!(engine.archive_completed_session_all(), 1);
         assert_eq!(engine.history.len(), 1);
         assert_eq!(engine.history[0].id, "done");
@@ -1275,6 +1307,7 @@ mod tests {
             url: "https://www.youtube.com/watch?v=aaa".into(),
             title: "aaa".into(),
             thumbnail: None,
+            staging_dir: None,
             selection: engine.pending[0].selection.clone(),
             live_mode: None,
             status: HistoryStatus::Success,
